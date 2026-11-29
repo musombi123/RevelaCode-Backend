@@ -24,6 +24,10 @@ permissions:
 jobs:
   targeted:
     runs-on: ubuntu-latest
+    env:
+      # Pure contract tests import backend modules that require this variable
+      # at module import; they do not open a database connection.
+      MONGO_URI: mongodb://127.0.0.1:27017/revelacode_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
