@@ -8,7 +8,7 @@ This branch introduces the first shared API and client persistence contracts. It
 - Existing Elimu sync remains intact at `/api/jumuiya/elimu/sync`.
 - The new cross-hub batch endpoint is `POST /api/jumuiya/sync/batch`, capped at 100 events and authenticated through the existing Jumuiya identity bridge.
 - The new event-message endpoint is `POST /api/jumuiya/revelaai/automate`. It uses fixed, reviewed event templates and bounded context; it never asks a user for a prompt.
-- Elimu, Biashara and Shamba offline writes are dispatched through existing domain services so tenant checks and domain validation are retained. Community and Faith message templates are present; community/faithevent write projections still need their existing domain write APIs wired before their records can be claimed as syncable.
+- The shared API offline queue now routes these supported create/append events into the SQLite outbox: Elimu students, fees, attendance and assessments; Biashara products, inventory add/remove movements, sales and expenses; Shamba crops, soil tests, activities and harvests. These call existing domain services during sync. Selected Biashara business IDs are persisted with each outbox event and revalidated against membership/role checks server-side. Community and Faith message templates are present; community/Faith record writes are not yet in the offline dispatcher.
 - Stock movements accept append-only `add` and `remove` events. Offline `set` operations are rejected because a stale stock snapshot must never overwrite a newer balance.
 
 ## Ordered implementation
@@ -20,6 +20,17 @@ This branch introduces the first shared API and client persistence contracts. It
 5. Connect approved SMS, WhatsApp, email and push providers. Until a real dispatcher is configured, the automation API reports `provider_not_configured` or `queued_for_dispatch`; it never claims delivery.
 6. Enforce organization-level automation policy, 2FA gates for privileged roles, audit events and retention controls.
 7. Run the offline acceptance test and then k6/load tests against the deployed stack. A 100,000-traffic claim is not made until those tests pass.
+
+
+## Current API-to-outbox mapping
+
+The shared frontend API queue maps supported offline mutations by exact route and HTTP method; other writes retain the existing guarded queue policy and high-risk operations are not made replayable by a broad wildcard. Supported paths are:
+
+- Elimu: `POST /students`, `PUT /students/{id}`, `POST /fees`, `POST /attendance`, `POST /assessments`.
+- Biashara: `POST /products`, `PUT /products/{id}`, `POST /inventory/{product_id}/adjust`, `POST /sales`, `POST /expenses`.
+- Shamba: `POST /farms/{farm_id}/crops`, `/activities`, `/soil-tests`, and `/harvests`.
+
+Biashara stock level updates are not accepted as offline product edits. Stock must be recorded as a positive `add` or `remove` movement and is applied using an atomic database increment. Offline farm creation, school inventory, uploads/scans, invitations, wallet/payment processing, and Community/Faith writes remain online-only until dedicated stable-ID and replay contracts are built.
 
 ## Server-side sync receipt schema (MongoDB)
 
