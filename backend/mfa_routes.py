@@ -113,6 +113,48 @@ def _user_id(user: dict) -> str:
     return str(user.get("_id") or user.get("id") or user.get("user_id") or "").strip()
 
 
+PRIVILEGED_ACCOUNT_ROLES = frozenset({
+    "admin", "platform_admin", "super_admin", "revelacode_admin",
+    "owner", "director", "principal", "school_admin", "school_owner",
+    "school_director",
+})
+PRIVILEGED_SCHOOL_ROLES = ["owner", "principal", "director", "school_admin"]
+
+
+def _requires_privileged_mfa(user: dict) -> bool:
+    raw_roles = user.get("roles")
+    if isinstance(raw_roles, str):
+        raw_roles = [raw_roles]
+    roles = {
+        str(value).strip().casefold()
+        for value in (raw_roles if isinstance(raw_roles, (list, tuple, set)) else [])
+        if str(value or "").strip()
+    }
+    roles.add(str(user.get("role") or "").strip().casefold())
+    if roles.intersection(PRIVILEGED_ACCOUNT_ROLES):
+        return True
+
+    # School administrative roles are stored on the tenant membership,
+    # not necessarily on the user's global account profile.
+    if auth.MONGO_AVAILABLE:
+        user_id = _user_id(user)
+        try:
+            from backend.jumuiya.core.database import collection
+            membership = collection("jumuiya_elimu_school_members").find_one({
+                "user_id": user_id,
+                "status": "active",
+                "role": {"$in": PRIVILEGED_SCHOOL_ROLES},
+            })
+            return bool(membership)
+        except Exception as exc:
+            raise MfaFailure(
+                "privileged_role_lookup_unavailable",
+                "We could not verify administrative role security. Retry sign-in.",
+                503,
+            ) from exc
+    return False
+
+
 def _query_for_user(user: dict) -> dict:
     raw_id = user.get("_id")
     if raw_id is not None:
@@ -571,8 +613,21 @@ def enforce_mfa_for_authenticated_api_requests():
         if int(claims.get("token_version") or 0) != int(user.get("token_version") or 0):
             return jsonify(success=False, authenticated=False, code="session_revoked", message="This session has been revoked. Sign in again."), 401
 
-    if user and user.get("mfa_enabled") is True:
-        if claims.get("mfa_verified") is not True:
+    if user:
+        try:
+            privileged_mfa_required = _requires_privileged_mfa(user)
+        except MfaFailure as exc:
+            return jsonify(success=False, code=exc.code, message=exc.message), exc.status
+
+        mfa_enabled = user.get("mfa_enabled") is True and bool(user.get("mfa_secret_enc"))
+        if privileged_mfa_required and not mfa_enabled:
+            return jsonify(
+                success=False,
+                authenticated=False,
+                code="mfa_setup_required",
+                message="This administrator/director account must enroll an authenticator before accessing protected APIs. Sign in again to begin enrollment.",
+            ), 401
+        if mfa_enabled and claims.get("mfa_verified") is not True:
             return jsonify(
                 success=False,
                 authenticated=False,
