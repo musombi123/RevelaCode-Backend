@@ -33,6 +33,10 @@ MFA_ISSUER = "RevelaCode"
 CHALLENGE_SECONDS = 300
 MAX_CHALLENGE_ATTEMPTS = 5
 RECOVERY_CODE_COUNT = 10
+# RFC 6238 defaults used by Google Authenticator, Microsoft Authenticator,
+# Aegis and other standards-compliant TOTP clients.
+TOTP_PERIOD_SECONDS = 30
+TOTP_VALID_WINDOW = 1
 
 
 class MfaFailure(Exception):
@@ -69,9 +73,12 @@ def _new_secret() -> str:
 
 
 def _totp_at(secret: str, timestamp: float | None = None) -> str:
-    padded = secret.upper() + ("=" * ((8 - len(secret) % 8) % 8))
+    # Authenticator secrets are Base32. Padding is optional in otpauth URIs,
+    # so restore it before decoding.
+    normalized_secret = str(secret or "").strip().replace(" ", "").upper()
+    padded = normalized_secret + ("=" * ((8 - len(normalized_secret) % 8) % 8))
     key = base64.b32decode(padded, casefold=True)
-    counter = int((time.time() if timestamp is None else timestamp) // 30)
+    counter = int((time.time() if timestamp is None else timestamp) // TOTP_PERIOD_SECONDS)
     digest = hmac.new(key, counter.to_bytes(8, "big"), hashlib.sha1).digest()
     offset = digest[-1] & 0x0F
     number = int.from_bytes(digest[offset:offset + 4], "big") & 0x7FFFFFFF
@@ -79,15 +86,27 @@ def _totp_at(secret: str, timestamp: float | None = None) -> str:
 
 
 def _verify_totp(secret: str, submitted: str) -> bool:
-    code = str(submitted or "").strip()
-    if len(code) != 6 or not code.isdigit():
+    # Preserve leading zeroes and tolerate common copy/paste formatting from
+    # authenticator apps, without accepting arbitrary punctuation or lengths.
+    code = "".join(str(submitted or "").split()).replace("-", "")
+    if len(code) != 6 or not all("0" <= char <= "9" for char in code):
         return False
+    if not secret:
+        return False
+
     now = time.time()
-    # A one-step window in either direction tolerates minor device clock drift.
-    return any(
-        hmac.compare_digest(_totp_at(secret, now + offset * 30), code)
-        for offset in (-1, 0, 1)
-    )
+    # TOTP is time-based; accept the current 30-second step and one adjacent
+    # step on either side for normal phone/server clock skew.
+    try:
+        for offset in range(-TOTP_VALID_WINDOW, TOTP_VALID_WINDOW + 1):
+            candidate = _totp_at(secret, now + offset * TOTP_PERIOD_SECONDS)
+            if hmac.compare_digest(candidate, code):
+                return True
+    except (ValueError, TypeError, base64.binascii.Error):
+        # Corrupt or legacy malformed secrets must fail closed, not turn a
+        # valid login challenge into an internal-server error.
+        return False
+    return False
 
 
 def _recovery_normalize(code: str) -> str:

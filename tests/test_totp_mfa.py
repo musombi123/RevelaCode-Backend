@@ -1,5 +1,6 @@
 import time
 import unittest
+from unittest.mock import patch
 
 from flask import Flask
 from werkzeug.security import generate_password_hash
@@ -107,6 +108,36 @@ class TotpMfaIntegrationTests(unittest.TestCase):
             },
         )
         self.assertEqual(replay.status_code, 401, replay.get_json())
+
+    def test_authenticator_totp_accepts_standard_codes_and_clock_window(self):
+        secret = mfa._new_secret()
+        fixed_time = 1_700_000_000
+
+        with patch("backend.mfa_routes.time.time", return_value=fixed_time):
+            current_code = mfa._totp_at(secret, fixed_time)
+            previous_code = mfa._totp_at(secret, fixed_time - mfa.TOTP_PERIOD_SECONDS)
+            next_code = mfa._totp_at(secret, fixed_time + mfa.TOTP_PERIOD_SECONDS)
+
+            self.assertTrue(mfa._verify_totp(secret, current_code))
+            self.assertTrue(mfa._verify_totp(secret, previous_code))
+            self.assertTrue(mfa._verify_totp(secret, next_code))
+            self.assertTrue(mfa._verify_totp(secret, current_code[:3] + "-" + current_code[3:]))
+            self.assertTrue(mfa._verify_totp(secret, " " + current_code + " "))
+
+            self.assertFalse(mfa._verify_totp(secret, "12345"))
+            self.assertFalse(mfa._verify_totp(secret, "12x456"))
+            self.assertFalse(mfa._verify_totp("not-a-base32-secret", current_code))
+
+    def test_totp_setup_uri_declares_authenticator_compatible_parameters(self):
+        secret = mfa._new_secret()
+        uri = mfa._make_otpauth_uri(self.user, secret)
+
+        self.assertTrue(uri.startswith("otpauth://totp/"))
+        self.assertIn("algorithm=SHA1", uri)
+        self.assertIn("digits=6", uri)
+        self.assertIn("period=30", uri)
+        self.assertIn("secret=" + secret, uri)
+
 
     def test_recovery_codes_are_single_use(self):
         secret = mfa._new_secret()
