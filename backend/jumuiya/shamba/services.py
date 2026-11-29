@@ -746,6 +746,40 @@ def create_crop(
     return serialise(crop)
 
 
+def update_crop(
+    user_id: str,
+    farm_id: str,
+    crop_id: str,
+    payload: dict,
+) -> dict:
+    """Update mutable crop planning fields within an owned farm."""
+    farm = _collection(FARMS).find_one(_farm_filter(user_id, farm_id))
+    if not farm:
+        raise APIError("Farm not found.", 404, "farm_not_found")
+
+    allowed = {
+        "name", "variety", "season", "area", "area_unit",
+        "planting_date", "expected_harvest_date", "status", "notes",
+    }
+    update = {key: value for key, value in dict(payload or {}).items() if key in allowed}
+    if not update:
+        raise APIError("No valid crop fields were supplied.", 422, "empty_crop_update")
+
+    result = _collection(CROPS).find_one_and_update(
+        _crop_filter(user_id, farm_id, crop_id),
+        {"$set": {**update, "updated_at": now_utc()}},
+        return_document=ReturnDocument.AFTER,
+    )
+    if not result:
+        raise APIError("Crop not found in this farm.", 404, "crop_not_found")
+
+    log_action(user_id, "shamba_crop_updated", {
+        "farm_id": str(farm_id),
+        "crop_id": clean_id(result.get("_id")),
+    })
+    return serialise(result)
+
+
 def list_crops(
     user_id: str,
     farm_id: str,

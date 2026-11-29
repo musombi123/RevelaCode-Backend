@@ -1,8 +1,12 @@
 # backend/jumuiya/biashara/services.py
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import re
 from datetime import datetime, timezone
-from flask import has_request_context, request
+from flask import g, has_request_context, request
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from bson import ObjectId
@@ -204,7 +208,10 @@ def get_active_business_for_user(user_id):
 
 def _require_business(user_id, allowed_roles=None, permission=None):
     """Resolve the active business and enforce its member role and verification."""
-    requested_business_id = request.headers.get("X-Business-ID") if has_request_context() else None
+    requested_business_id = (
+        (getattr(g, "jumuiya_offline_business_id", None) if has_request_context() else None)
+        or (request.headers.get("X-Business-ID") if has_request_context() else None)
+    )
     origin_business_id = business_id_for_origin(request.headers.get("Origin")) if has_request_context() else None
     if requested_business_id and origin_business_id and str(requested_business_id) != origin_business_id:
         raise APIError(
@@ -769,90 +776,61 @@ def inventory_adjustment(
     product_id,
     payload,
 ):
-
-    business = _require_business(user_id, allowed_roles=set(['owner', 'admin', 'manager', 'inventory']), permission="inventory.adjust")
-
-    products = collection(
-        "jumuiya_products"
+    business = _require_business(
+        user_id,
+        allowed_roles={"owner", "admin", "manager", "inventory"},
+        permission="inventory.adjust",
     )
-
+    products = collection("jumuiya_products")
     product = products.find_one({
-        "_id": clean_id(
-            product_id
-        ),
+        "_id": clean_id(product_id),
         "business_id": business["id"],
     })
-
     if not product:
+        raise APIError("Product not found.", 404, "product_not_found")
 
-        raise APIError(
-            "Product not found.",
-            404,
-            "product_not_found",
-        )
+    previous_quantity = float(product.get("stock_quantity", 0) or 0)
+    movement_type = str(payload.get("movement_type") or "").strip().lower()
+    quantity = float(payload.get("quantity", 0) or 0)
+    if quantity <= 0:
+        raise APIError("Inventory movement quantity must be greater than zero.", 422, "invalid_quantity")
 
-    previous_quantity = float(
-        product.get(
-            "stock_quantity",
-            0,
-        )
-    )
-
-    movement_type = payload[
-        "movement_type"
-    ]
-
-    quantity = float(
-        payload["quantity"]
-    )
-
-    if movement_type == "add":
-
-        new_quantity = (
-            previous_quantity
-            + quantity
-        )
-
-    elif movement_type == "remove":
-
-        new_quantity = (
-            previous_quantity
-            - quantity
-        )
-
-        if new_quantity < 0:
-
-            raise APIError(
-                "Insufficient stock.",
-                409,
-                "insufficient_stock",
-            )
-
-    elif movement_type == "set":
-
-        new_quantity = quantity
-
-    else:
-
-        raise APIError(
-            "Invalid inventory movement.",
-            422,
-            "invalid_movement",
-        )
-
-    updated = products.find_one_and_update(
-        {
+    timestamp = now_utc()
+    if movement_type in {"add", "remove"}:
+        delta = quantity if movement_type == "add" else -quantity
+        query = {
             "_id": product["_id"],
             "business_id": business["id"],
-        },
-        {
-            "$set": {
-                "stock_quantity": new_quantity,
-                "updated_at": now_utc(),
-            }
-        },
-        return_document=ReturnDocument.AFTER,
-    )
+        }
+        if movement_type == "remove":
+            query["stock_quantity"] = {"$gte": quantity}
+        updated = products.find_one_and_update(
+            query,
+            {
+                "$inc": {"stock_quantity": delta},
+                "$set": {"updated_at": timestamp},
+            },
+            return_document=ReturnDocument.AFTER,
+        )
+        if not updated:
+            raise APIError("Insufficient stock or product changed while applying the movement.", 409, "stock_conflict")
+        new_quantity = float(updated.get("stock_quantity", 0) or 0)
+        # Derive the actual before/after values from the atomic increment,
+        # not from the stale snapshot read before the update.
+        previous_quantity = new_quantity - delta
+    elif movement_type == "set":
+        if quantity < 0:
+            raise APIError("Stock quantity cannot be negative.", 422, "invalid_quantity")
+        updated = products.find_one_and_update(
+            {"_id": product["_id"], "business_id": business["id"]},
+            {"$set": {"stock_quantity": quantity, "updated_at": timestamp}},
+            return_document=ReturnDocument.AFTER,
+        )
+        if not updated:
+            raise APIError("Product not found.", 404, "product_not_found")
+        new_quantity = float(updated.get("stock_quantity", 0) or 0)
+    else:
+        raise APIError("Invalid inventory movement.", 422, "invalid_movement")
 
     movement = inventory_movement_document(
         business["id"],
@@ -861,31 +839,42 @@ def inventory_adjustment(
         previous_quantity,
         new_quantity,
     )
+    movement_result = collection("jumuiya_inventory_movements").insert_one(movement)
+    movement["_id"] = movement_result.inserted_id
 
-    movement_result = collection(
-        "jumuiya_inventory_movements"
-    ).insert_one(
-        movement
-    )
+    log_action(user_id, "inventory.adjusted", "product", product["_id"])
 
-    movement["_id"] = (
-        movement_result.inserted_id
-    )
-
-    log_action(
-        user_id,
-        "inventory.adjusted",
-        "product",
-        product["_id"],
-    )
+    # Generate a RevelaAI alert only when a removal crosses the configured
+    # low-stock threshold. This avoids creating a notification on every
+    # subsequent stock movement while the item remains below the threshold.
+    threshold = float(updated.get("low_stock_threshold", 0) or 0)
+    if (
+        movement_type == "remove"
+        and threshold > 0
+        and previous_quantity > threshold
+        and new_quantity <= threshold
+    ):
+        try:
+            from backend.jumuiya.revelaai.engine import automate
+            automate(
+                "biashara",
+                "stock.low",
+                user_id=str(user_id),
+                context={
+                    "business_name": business.get("name") or business.get("business_name") or "your business",
+                    "product_name": updated.get("name") or "Product",
+                    "stock_quantity": new_quantity,
+                    "unit": updated.get("unit") or "units",
+                    "reorder_level": threshold,
+                    "product_id": str(product["_id"]),
+                },
+            )
+        except Exception:
+            logger.exception("RevelaAI low-stock message could not be prepared for product %s", product.get("_id"))
 
     return {
-        "product": serialise(
-            updated
-        ),
-        "movement": serialise(
-            movement
-        ),
+        "product": serialise(updated),
+        "movement": serialise(movement),
     }
 
 

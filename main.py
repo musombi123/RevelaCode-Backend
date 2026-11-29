@@ -13,6 +13,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from backend.security.cors_origins import resolve_frontend_origins
 from backend.security.headers import apply_security_headers
 from backend.observability.request_metrics import begin_request, apply_request_metrics
+from backend.security.rate_limit import register_api_rate_limiting
 
 
 # =========================================================
@@ -67,6 +68,8 @@ else:
 # =========================================================
 
 app = Flask(__name__)
+
+register_api_rate_limiting(app)
 
 # Render terminates public TLS at one trusted edge proxy. Trust exactly one
 # forwarding hop in production; outside Render, forwarding headers remain

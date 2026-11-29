@@ -1552,12 +1552,41 @@ def login():
     # -----------------------------------------------------
     # OPTIONAL SECOND FACTOR
     # -----------------------------------------------------
-    # Two-step verification is opt-in for every account, including platform
-    # administrators and support users. Users who enable it receive only a
-    # short-lived challenge until the authenticator/recovery code is verified.
-    # Accounts that leave it disabled receive the normal authenticated session.
+    # Two-step verification remains optional for ordinary accounts. Privileged
+    # administrators/directors are required to enroll before any access token is issued.
     actual_user_id = str(user.get("_id") or user.get("id") or user.get("user_id") or "").strip()
     mfa_enabled = user.get("mfa_enabled") is True and bool(user.get("mfa_secret_enc"))
+
+    from backend.mfa_routes import _requires_privileged_mfa
+    try:
+        is_privileged_account = _requires_privileged_mfa(user)
+    except Exception:
+        return jsonify(
+            success=False,
+            code="mfa_role_check_unavailable",
+            message="We could not verify administrative role security. Please retry sign-in.",
+        ), 503
+
+    if is_privileged_account and not mfa_enabled:
+        from backend.mfa_routes import _challenge_token
+        try:
+            enrollment_token = _challenge_token(user, "mfa_enrollment")
+        except Exception:
+            return jsonify(
+                success=False,
+                code="mfa_enrollment_unavailable",
+                message="Authenticator enrollment is required, but the security challenge could not be created. Try again.",
+            ), 503
+        return jsonify(
+            success=True,
+            authenticated=False,
+            mfa_required=True,
+            mfa_setup_required=True,
+            challenge_token=enrollment_token,
+            expires_in=300,
+            role=role,
+            message="This privileged account must enable an authenticator before it can access RevelaCode.",
+        ), 200
 
     if mfa_enabled:
         # The device credential is an opaque secret issued after a successful
@@ -1570,7 +1599,7 @@ def login():
             or request.cookies.get("revela_trusted_device")
             or ""
         ).strip()
-        if trusted_device_matches(user, presented_device_token):
+        if not is_privileged_account and trusted_device_matches(user, presented_device_token):
             trusted_token = create_access_token(user, mfa_verified=True)
             trusted_redirect = "/dashboard"
             if str(role or "").strip().casefold() in PLATFORM_ADMIN_ROLES:
