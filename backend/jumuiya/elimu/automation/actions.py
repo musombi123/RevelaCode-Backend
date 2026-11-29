@@ -108,52 +108,64 @@ def _string(
 # ============================================================
 
 
+def _prepare_revelaai_message(
+    *,
+    user_id: str | None,
+    school_id: str,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    """Generate a reviewed, template-driven message from a school event."""
+    if not user_id:
+        raise ValueError("RevelaAI automation requires the authenticated rule owner.")
+    event = (
+        _string(payload, "revelaai_event")
+        or _string(payload, "event_template")
+    )
+    if not event:
+        raise ValueError(
+            "Select a RevelaAI event template for this automation rule; free-typed message text is not accepted."
+        )
+    from backend.jumuiya.revelaai.engine import automate
+    return automate(
+        "elimu",
+        event,
+        user_id=str(user_id),
+        context={**payload, "school_id": str(school_id)},
+    )
+
+
 def execute_notify(
     *,
     school_id: str,
     context: dict[str, Any] | None = None,
+    user_id: str | None = None,
     **_: Any,
 ) -> ActionResult:
-    """
-    Queue/prepare a notification.
-
-    Actual delivery should eventually be handled by the
-    notification service/provider.
-    """
+    """Prepare a RevelaAI event message for the configured school recipients."""
     payload = _payload(context)
-
-    message = _string(
-        payload,
-        "message",
-    )
-
-    if not message:
-        message = (
-            "An automated Elimu notification "
-            "has been generated."
-        )
-
     recipient = payload.get("recipient")
     recipients = payload.get("recipients")
-
     if recipient is None and recipients is None:
-        raise ValueError(
-            "notify requires recipient or recipients."
-        )
-
+        raise ValueError("notify requires a recipient or recipients.")
+    generated = _prepare_revelaai_message(
+        user_id=user_id,
+        school_id=school_id,
+        payload=payload,
+    )
     return ActionResult(
-        status="accepted",
+        status="prepared",
         action="notify",
-        message="Notification accepted for delivery.",
+        message="RevelaAI prepared the event message; dispatch status is reported separately.",
         data={
             "school_id": str(school_id),
             "recipient": recipient,
             "recipients": recipients,
-            "message": message,
-            "channel": payload.get(
-                "channel",
-                "in_app",
-            ),
+            "message_id": generated["message_id"],
+            "message": generated["message"],
+            "title": generated["title"],
+            "channels": generated["channels"],
+            "dispatch_status": generated["dispatch_status"],
+            "approval_required": generated["approval_required"],
         },
     )
 
@@ -226,43 +238,37 @@ def execute_send_reminder(
     *,
     school_id: str,
     context: dict[str, Any] | None = None,
+    user_id: str | None = None,
     **_: Any,
 ) -> ActionResult:
-    """
-    Request an automated reminder.
-    """
+    """Prepare a templated RevelaAI reminder; never accept a typed message."""
     payload = _payload(context)
-
     recipient = (
         payload.get("recipient")
         or payload.get("student_id")
         or payload.get("teacher_id")
         or payload.get("parent_id")
     )
-
     if not recipient:
-        raise ValueError(
-            "send_reminder requires a recipient or target ID."
-        )
-
-    message = _string(
-        payload,
-        "message",
-        "This is an automated reminder from Elimu.",
+        raise ValueError("send_reminder requires a recipient or target ID.")
+    generated = _prepare_revelaai_message(
+        user_id=user_id,
+        school_id=school_id,
+        payload={**payload, "recipient": str(recipient)},
     )
-
     return ActionResult(
-        status="accepted",
+        status="prepared",
         action="send_reminder",
-        message="Reminder accepted for delivery.",
+        message="RevelaAI prepared the reminder; dispatch status is reported separately.",
         data={
             "school_id": str(school_id),
             "recipient": str(recipient),
-            "message": message,
-            "channel": payload.get(
-                "channel",
-                "in_app",
-            ),
+            "message_id": generated["message_id"],
+            "message": generated["message"],
+            "title": generated["title"],
+            "channels": generated["channels"],
+            "dispatch_status": generated["dispatch_status"],
+            "approval_required": generated["approval_required"],
         },
     )
 
