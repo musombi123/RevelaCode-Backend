@@ -809,6 +809,30 @@ def get_membership(
         else None
     )
 
+    # School ownership is authoritative for the owner's default Elimu
+    # context. Do not let an unrelated or malformed legacy membership
+    # shadow the school the authenticated user actually owns.
+    if allow_owner_fallback and not sid:
+        owned_schools = collection(
+            SCHOOLS
+        ).find(
+            {"owner_user_id": uid}
+        ).sort(
+            [("updated_at", -1), ("created_at", -1)]
+        ).limit(20)
+
+        for school in owned_schools:
+            resolved_school_id = _normalize_school_id(
+                school
+            )
+            if not resolved_school_id:
+                continue
+            return ensure_owner_membership(
+                uid,
+                resolved_school_id,
+                uid,
+            )
+
     query = {
         "user_id": uid,
         "status": "active",
@@ -816,6 +840,14 @@ def get_membership(
 
     if sid:
         query["school_id"] = sid
+    else:
+        # Legacy records with an empty/missing school_id are not valid
+        # tenant memberships. Excluding them allows the owner fallback
+        # below to repair access without granting a cross-school context.
+        query["school_id"] = {
+            "$exists": True,
+            "$nin": ["", None],
+        }
 
     member = collection(
         MEMBERS
@@ -829,6 +861,8 @@ def get_membership(
     if not allow_owner_fallback:
         return None
 
+    # An explicit school selector may still resolve to a school owned by
+    # this user, but only after checking a matching active membership.
     school_query = {
         "owner_user_id": uid
     }
