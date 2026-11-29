@@ -94,7 +94,8 @@ def test_owner_school_takes_precedence_over_orphan_membership(monkeypatch):
         ],
     )
 
-    member = permissions.get_membership("owner-1")
+    monkeypatch.setattr(permissions, "is_platform_super_admin", lambda: False)
+    member = permissions.authorize("owner-1", "staff.invite")
 
     assert member["school_id"] == "muiya-school-id"
     assert member["role"] == permissions.ROLE_OWNER
