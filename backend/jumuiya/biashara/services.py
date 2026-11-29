@@ -769,90 +769,61 @@ def inventory_adjustment(
     product_id,
     payload,
 ):
-
-    business = _require_business(user_id, allowed_roles=set(['owner', 'admin', 'manager', 'inventory']), permission="inventory.adjust")
-
-    products = collection(
-        "jumuiya_products"
+    business = _require_business(
+        user_id,
+        allowed_roles={"owner", "admin", "manager", "inventory"},
+        permission="inventory.adjust",
     )
-
+    products = collection("jumuiya_products")
     product = products.find_one({
-        "_id": clean_id(
-            product_id
-        ),
+        "_id": clean_id(product_id),
         "business_id": business["id"],
     })
-
     if not product:
+        raise APIError("Product not found.", 404, "product_not_found")
 
-        raise APIError(
-            "Product not found.",
-            404,
-            "product_not_found",
-        )
+    previous_quantity = float(product.get("stock_quantity", 0) or 0)
+    movement_type = str(payload.get("movement_type") or "").strip().lower()
+    quantity = float(payload.get("quantity", 0) or 0)
+    if quantity <= 0:
+        raise APIError("Inventory movement quantity must be greater than zero.", 422, "invalid_quantity")
 
-    previous_quantity = float(
-        product.get(
-            "stock_quantity",
-            0,
-        )
-    )
-
-    movement_type = payload[
-        "movement_type"
-    ]
-
-    quantity = float(
-        payload["quantity"]
-    )
-
-    if movement_type == "add":
-
-        new_quantity = (
-            previous_quantity
-            + quantity
-        )
-
-    elif movement_type == "remove":
-
-        new_quantity = (
-            previous_quantity
-            - quantity
-        )
-
-        if new_quantity < 0:
-
-            raise APIError(
-                "Insufficient stock.",
-                409,
-                "insufficient_stock",
-            )
-
-    elif movement_type == "set":
-
-        new_quantity = quantity
-
-    else:
-
-        raise APIError(
-            "Invalid inventory movement.",
-            422,
-            "invalid_movement",
-        )
-
-    updated = products.find_one_and_update(
-        {
+    timestamp = now_utc()
+    if movement_type in {"add", "remove"}:
+        delta = quantity if movement_type == "add" else -quantity
+        query = {
             "_id": product["_id"],
             "business_id": business["id"],
-        },
-        {
-            "$set": {
-                "stock_quantity": new_quantity,
-                "updated_at": now_utc(),
-            }
-        },
-        return_document=ReturnDocument.AFTER,
-    )
+        }
+        if movement_type == "remove":
+            query["stock_quantity"] = {"$gte": quantity}
+        updated = products.find_one_and_update(
+            query,
+            {
+                "$inc": {"stock_quantity": delta},
+                "$set": {"updated_at": timestamp},
+            },
+            return_document=ReturnDocument.AFTER,
+        )
+        if not updated:
+            raise APIError("Insufficient stock or product changed while applying the movement.", 409, "stock_conflict")
+        new_quantity = float(updated.get("stock_quantity", 0) or 0)
+        # Derive the actual before/after values from the atomic increment,
+        # not from the stale snapshot read before the update.
+        previous_quantity = new_quantity - delta
+    elif movement_type == "set":
+        if quantity < 0:
+            raise APIError("Stock quantity cannot be negative.", 422, "invalid_quantity")
+        updated = products.find_one_and_update(
+            {"_id": product["_id"], "business_id": business["id"]},
+            {"$set": {"stock_quantity": quantity, "updated_at": timestamp}},
+            return_document=ReturnDocument.AFTER,
+        )
+        if not updated:
+            raise APIError("Product not found.", 404, "product_not_found")
+        new_quantity = float(updated.get("stock_quantity", 0) or 0)
+    else:
+        raise APIError("Invalid inventory movement.", 422, "invalid_movement")
 
     movement = inventory_movement_document(
         business["id"],
@@ -861,31 +832,13 @@ def inventory_adjustment(
         previous_quantity,
         new_quantity,
     )
+    movement_result = collection("jumuiya_inventory_movements").insert_one(movement)
+    movement["_id"] = movement_result.inserted_id
 
-    movement_result = collection(
-        "jumuiya_inventory_movements"
-    ).insert_one(
-        movement
-    )
-
-    movement["_id"] = (
-        movement_result.inserted_id
-    )
-
-    log_action(
-        user_id,
-        "inventory.adjusted",
-        "product",
-        product["_id"],
-    )
-
+    log_action(user_id, "inventory.adjusted", "product", product["_id"])
     return {
-        "product": serialise(
-            updated
-        ),
-        "movement": serialise(
-            movement
-        ),
+        "product": serialise(updated),
+        "movement": serialise(movement),
     }
 
 
