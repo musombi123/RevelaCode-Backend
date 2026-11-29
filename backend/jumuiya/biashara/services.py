@@ -1,5 +1,7 @@
 # backend/jumuiya/biashara/services.py
 
+logger = logging.getLogger(__name__)
+
 import re
 from datetime import datetime, timezone
 from flask import has_request_context, request
@@ -836,6 +838,35 @@ def inventory_adjustment(
     movement["_id"] = movement_result.inserted_id
 
     log_action(user_id, "inventory.adjusted", "product", product["_id"])
+
+    # Generate a RevelaAI alert only when a removal crosses the configured
+    # low-stock threshold. This avoids creating a notification on every
+    # subsequent stock movement while the item remains below the threshold.
+    threshold = float(updated.get("low_stock_threshold", 0) or 0)
+    if (
+        movement_type == "remove"
+        and threshold > 0
+        and previous_quantity > threshold
+        and new_quantity <= threshold
+    ):
+        try:
+            from backend.jumuiya.revelaai.engine import automate
+            automate(
+                "biashara",
+                "stock.low",
+                user_id=str(user_id),
+                context={
+                    "business_name": business.get("name") or business.get("business_name") or "your business",
+                    "product_name": updated.get("name") or "Product",
+                    "stock_quantity": new_quantity,
+                    "unit": updated.get("unit") or "units",
+                    "reorder_level": threshold,
+                    "product_id": str(product["_id"]),
+                },
+            )
+        except Exception:
+            logger.exception("RevelaAI low-stock message could not be prepared for product %s", product.get("_id"))
+
     return {
         "product": serialise(updated),
         "movement": serialise(movement),
