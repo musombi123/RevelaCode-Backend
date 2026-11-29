@@ -45,6 +45,9 @@ from backend.jumuiya.platform_admin_routes import platform_admin_bp
 from backend.jumuiya.faith.missionpulse.routes import missionpulse_bp
 from backend.jumuiya.core.database import collection
 
+from backend.jumuiya.core.offline_sync_routes import offline_sync_bp
+from backend.jumuiya.revelaai.routes import revelaai_bp
+
 # =========================================================
 # JUMUIYA REGISTRATION
 # =========================================================
@@ -196,6 +199,35 @@ def register_jumuiya(app):
     app.register_blueprint(
         notifications_bp,
         url_prefix="/api/jumuiya/notifications",
+    )
+
+    app.register_blueprint(
+        offline_sync_bp,
+        url_prefix="/api/jumuiya/sync",
+    )
+    app.register_blueprint(
+        revelaai_bp,
+        url_prefix="/api/jumuiya/revelaai",
+    )
+
+    # Idempotency and queue indexes are required before native clients can sync.
+    collection("jumuiya_offline_sync_receipts").create_index(
+        [("user_id", 1), ("event_id", 1)],
+        unique=True,
+        name="uq_offline_sync_user_event",
+    )
+    collection("jumuiya_offline_sync_receipts").create_index(
+        [("user_id", 1), ("status", 1), ("updated_at", 1)],
+        name="ix_offline_sync_user_status_updated",
+    )
+    collection("jumuiya_revelaai_automation_preferences").create_index(
+        [("user_id", 1), ("module", 1)],
+        unique=True,
+        name="uq_revelaai_preferences_user_module",
+    )
+    collection("jumuiya_revelaai_message_outbox").create_index(
+        [("user_id", 1), ("status", 1), ("created_at", -1)],
+        name="ix_revelaai_outbox_user_status_created",
     )
 
     # =====================================================
