@@ -11,6 +11,17 @@ This branch introduces the first shared API and client persistence contracts. It
 - The shared API offline queue now routes these supported create/append events into the SQLite outbox: Elimu students, fees, attendance and assessments; Biashara products, inventory add/remove movements, sales and expenses; Shamba crops, soil tests, activities and harvests. These call existing domain services during sync. Selected Biashara business IDs are persisted with each outbox event and revalidated against membership/role checks server-side. Community and Faith message templates are present; community/Faith record writes are not yet in the offline dispatcher.
 - Stock movements accept append-only `add` and `remove` events. Offline `set` operations are rejected because a stale stock snapshot must never overwrite a newer balance.
 
+## API rate-limiting configuration
+
+Flask now applies route-scoped limits to every `/api/*` request. Current defaults are 12 requests/minute for login and MFA verification, 60/minute for sync, 90/minute for RevelaAI automation, 180/minute for other writes and 600/minute for other reads.
+
+- Set `REDIS_URL` to the production Redis endpoint to make counters shared across Gunicorn workers and instances.
+- Set `REVELACODE_REQUIRE_REDIS_RATE_LIMIT=1` in production to fail closed with HTTP 503 if Redis is missing or unavailable.
+- Without Redis, the process uses a bounded in-memory fallback for local development only. This is not distributed protection and must not be used to claim 100K readiness.
+- Responses include `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Policy` and `Retry-After` on throttling.
+
+These are initial route-class defaults, not final capacity tuning. Tune after observing real user traffic, including Kenyan mobile-carrier NAT behavior, and load testing the selected Redis service.
+
 ## Ordered implementation
 
 1. Complete the native SQLite adapters for Android and Tauri, with transactional record+outbox writes and encrypted payload/database storage.
