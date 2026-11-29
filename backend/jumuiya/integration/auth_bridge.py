@@ -41,9 +41,10 @@ def normalize_jumuiya_identity(raw_user: dict) -> dict:
     if not normalized:
         return {}
 
+    # Match the JWT subject and normalized Jumuiya identity to the database account.
     user_id = (
-        raw_user.get("id")
-        or raw_user.get("_id")
+        raw_user.get("_id")
+        or raw_user.get("id")
         or raw_user.get("user_id")
     )
     if is_configured_super_admin(user_id, raw_user):
