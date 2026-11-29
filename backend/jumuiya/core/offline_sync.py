@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from typing import Any, Mapping
 
 from pymongo.errors import DuplicateKeyError
+from flask import g, has_request_context
 
 from backend.jumuiya.core.database import collection
 
@@ -60,6 +61,7 @@ def _normalise_item(value: Any, device_id: str) -> dict[str, Any]:
     version = item.get("version", 1)
     if isinstance(version, bool) or not isinstance(version, int) or version < 1:
         raise OfflineSyncValidationError("version must be a positive integer.")
+    business_id = str(item.get("business_id") or "").strip()[:180]
     record_id = str(item.get("record_id") or record.get("id") or record.get("_id") or "").strip()[:180]
     if operation == "update" and not record_id:
         raise OfflineSyncValidationError("record_id is required for update events.")
@@ -73,6 +75,7 @@ def _normalise_item(value: Any, device_id: str) -> dict[str, Any]:
         "operation": operation,
         "record": dict(record),
         "record_id": record_id,
+        "business_id": business_id,
         "device_id": device_id,
         "version": version,
         "updated_at": updated_at or _utcnow().isoformat(),
@@ -81,7 +84,7 @@ def _normalise_item(value: Any, device_id: str) -> dict[str, Any]:
 
 def _fingerprint(item: Mapping[str, Any]) -> str:
     payload = json.dumps(
-        {key: item[key] for key in ("module", "entity", "operation", "record", "record_id", "device_id", "version", "updated_at")},
+        {key: item[key] for key in ("module", "entity", "operation", "record", "record_id", "business_id", "device_id", "version", "updated_at")},
         sort_keys=True,
         separators=(",", ":"),
         ensure_ascii=False,
@@ -117,6 +120,11 @@ def _apply_event(user_id: str, item: Mapping[str, Any]) -> Any:
 
     if module == "biashara":
         from backend.jumuiya.biashara import schemas, services
+
+        # The selected business ID is untrusted input; _require_business still
+        # resolves membership, role and verification before the domain write.
+        if has_request_context():
+            g.jumuiya_offline_business_id = item.get("business_id") or None
 
         if entity == "product" and operation == "create":
             return services.create_product(user_id, schemas.product_payload(record))
