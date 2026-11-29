@@ -1,10 +1,12 @@
 # backend/jumuiya/biashara/services.py
 
+import logging
+
 logger = logging.getLogger(__name__)
 
 import re
 from datetime import datetime, timezone
-from flask import has_request_context, request
+from flask import g, has_request_context, request
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from bson import ObjectId
@@ -206,7 +208,10 @@ def get_active_business_for_user(user_id):
 
 def _require_business(user_id, allowed_roles=None, permission=None):
     """Resolve the active business and enforce its member role and verification."""
-    requested_business_id = request.headers.get("X-Business-ID") if has_request_context() else None
+    requested_business_id = (
+        getattr(g, "jumuiya_offline_business_id", None)
+        or (request.headers.get("X-Business-ID") if has_request_context() else None)
+    )
     origin_business_id = business_id_for_origin(request.headers.get("Origin")) if has_request_context() else None
     if requested_business_id and origin_business_id and str(requested_business_id) != origin_business_id:
         raise APIError(
