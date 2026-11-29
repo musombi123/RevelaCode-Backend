@@ -19,6 +19,7 @@ class OfflineSyncContractTests(unittest.TestCase):
             "record": {"admission_number": "NMS-001", "full_name": "Brian Otieno"},
             "version": 1,
             "updated_at": "2026-11-29T10:00:00Z",
+            "business_id": "business-01",
         }
         value.update(overrides)
         return value
@@ -39,6 +40,13 @@ class OfflineSyncContractTests(unittest.TestCase):
     def test_payload_fingerprint_is_stable(self):
         item = _normalise_item(self.event(), "device-01")
         self.assertEqual(_fingerprint(item), _fingerprint(item))
+
+    def test_business_tenant_is_preserved_for_server_reauthorization(self):
+        item = _normalise_item(self.event(), "device-01")
+        self.assertEqual(item["business_id"], "business-01")
+        changed = self.event()
+        changed["business_id"] = "business-02"
+        self.assertNotEqual(_fingerprint(item), _fingerprint(_normalise_item(changed, "device-01")))
 
     def test_unsupported_module_is_rejected(self):
         with self.assertRaises(OfflineSyncValidationError):
