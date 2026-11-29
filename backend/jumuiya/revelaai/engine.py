@@ -232,10 +232,9 @@ def automate(module: str, event: str, *, user_id: str, context: Mapping[str, Any
     # An external provider dispatcher must claim the outbox item before it
     # can move to delivered; the default state is always reviewable.
     message_id = uuid.uuid4().hex
-    provider_channels = [channel for channel in preferences["channels"] if channel != "in_app"]
-    status = "approval_required"
-    if preferences["auto_send_enabled"]:
-        status = "queued_for_dispatch" if not provider_channels else "provider_not_configured"
+    # No provider worker is installed on this branch. Never report a message
+    # as queued or sent merely because the user enabled automatic delivery.
+    status = "approval_required" if not preferences["auto_send_enabled"] else "dispatch_not_configured"
 
     created_at = datetime.now(timezone.utc)
     item = {
