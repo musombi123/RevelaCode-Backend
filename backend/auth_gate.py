@@ -1557,25 +1557,15 @@ def login():
     actual_user_id = str(user.get("_id") or user.get("id") or user.get("user_id") or "").strip()
     mfa_enabled = user.get("mfa_enabled") is True and bool(user.get("mfa_secret_enc"))
 
-    # Privileged accounts must enroll in an authenticator before receiving
-    # a normal access token. Include account-level admin/director roles; a
-    # school membership role that is not mirrored on the account must also
-    # be protected at the Elimu authorization boundary.
-    raw_roles = user.get("roles")
-    if isinstance(raw_roles, str):
-        raw_roles = [raw_roles]
-    account_roles = {
-        str(value).strip().casefold()
-        for value in (raw_roles if isinstance(raw_roles, (list, tuple, set)) else [])
-        if str(value or "").strip()
-    }
-    account_roles.add(str(role or "").strip().casefold())
-    privileged_roles = {
-        "admin", "platform_admin", "super_admin", "revelacode_admin",
-        "owner", "director", "principal", "school_admin", "school_owner",
-        "school_director",
-    }
-    is_privileged_account = bool(account_roles.intersection(privileged_roles))
+    from backend.mfa_routes import _requires_privileged_mfa
+    try:
+        is_privileged_account = _requires_privileged_mfa(user)
+    except Exception:
+        return jsonify(
+            success=False,
+            code="mfa_role_check_unavailable",
+            message="We could not verify administrative role security. Please retry sign-in.",
+        ), 503
 
     if is_privileged_account and not mfa_enabled:
         from backend.mfa_routes import _challenge_token
