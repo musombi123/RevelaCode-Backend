@@ -111,7 +111,7 @@ def _apply_event(user_id: str, item: Mapping[str, Any]) -> Any:
         }
         if entity == "student" and operation == "update":
             authorize(user_id, "students.update")
-            return services.update_student(user_id, item["record_id"], record)
+            return services.update_student(user_id, item["record_id"], schemas.student_payload(record))
         if entity not in permissions or operation not in {"create", "append"}:
             raise OfflineSyncValidationError("Unsupported Elimu offline entity or operation.")
         permission, validator, service = permissions[entity]
