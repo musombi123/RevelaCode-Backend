@@ -565,14 +565,12 @@ def effective_permissions(
     if not supplied:
         return defaults
 
-    # These operational roles have a deliberately narrow security ceiling.
-    # Older memberships may still carry previously stored explicit grants;
-    # a custom list may narrow these roles, but must never broaden them into
-    # finance, academic records, staff administration, or other workspaces.
-    if normalized_role in {ROLE_BURSAR, ROLE_STOREKEEPER, ROLE_LIBRARIAN}:
-        return supplied & defaults
-
-    return supplied
+    # Every role has a hard permission ceiling. Explicit membership grants
+    # may narrow the role defaults, but may never elevate a teacher/registrar
+    # into staff administration, a bursar into academic operations, or any
+    # ordinary account above its assigned role. Owners/principals retain the
+    # full default set when an explicit legacy alias is supplied.
+    return supplied & defaults
 
 
 def has_permission(
