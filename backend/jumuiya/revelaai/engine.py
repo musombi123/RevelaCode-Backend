@@ -242,6 +242,12 @@ def automate(module: str, event: str, *, user_id: str, context: Mapping[str, Any
         "user_id": str(user_id),
         **rendered,
         "context_keys": sorted(_context_values(context or {}).keys()),
+        "recipient": _clean((context or {}).get("recipient") or (context or {}).get("recipient_id") or "", 180),
+        "recipients": [
+            _clean(value, 180)
+            for value in ((context or {}).get("recipients") or [])
+            if _clean(value, 180)
+        ][:100] if isinstance((context or {}).get("recipients"), list) else [],
         "channels": preferences["channels"],
         "auto_send_enabled": preferences["auto_send_enabled"],
         "approval_required": not preferences["auto_send_enabled"],
