@@ -129,6 +129,10 @@ def _apply_event(user_id: str, item: Mapping[str, Any]) -> Any:
         if entity == "product" and operation == "create":
             return services.create_product(user_id, schemas.product_payload(record))
         if entity == "product" and operation == "update":
+            if "stock_quantity" in record:
+                raise OfflineSyncValidationError(
+                    "Stock quantity cannot be overwritten during offline product updates; use an add/remove inventory movement."
+                )
             return services.update_product(user_id, item["record_id"], schemas.product_payload(record, partial=True))
         if entity == "inventory" and operation in {"append", "adjust"}:
             payload = schemas.inventory_payload(record)
@@ -201,6 +205,7 @@ def _replay_or_claim(user_id: str, item: Mapping[str, Any]) -> tuple[str, dict[s
         **query,
         "module": item["module"],
         "entity": item["entity"],
+        "business_id": item.get("business_id") or None,
         "device_id": item["device_id"],
         "client_version": item["version"],
         "client_updated_at": item["updated_at"],
