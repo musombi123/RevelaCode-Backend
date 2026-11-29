@@ -46,7 +46,7 @@ def _normalise_item(value: Any, device_id: str) -> dict[str, Any]:
         raise OfflineSyncValidationError("This offline sync batch contains an unsupported module.")
     if not entity or len(entity) > 64:
         raise OfflineSyncValidationError("entity is required and must be at most 64 characters.")
-    if operation not in {"create", "append", "adjust"}:
+    if operation not in {"create", "append", "adjust", "update"}:
         raise OfflineSyncValidationError("Only create, append and adjust operations are accepted.")
     record = item.get("record")
     if not isinstance(record, Mapping):
@@ -60,6 +60,9 @@ def _normalise_item(value: Any, device_id: str) -> dict[str, Any]:
     version = item.get("version", 1)
     if isinstance(version, bool) or not isinstance(version, int) or version < 1:
         raise OfflineSyncValidationError("version must be a positive integer.")
+    record_id = str(item.get("record_id") or record.get("id") or record.get("_id") or "").strip()[:180]
+    if operation == "update" and not record_id:
+        raise OfflineSyncValidationError("record_id is required for update events.")
     updated_at = str(item.get("updated_at") or "").strip()
     if len(updated_at) > 64:
         raise OfflineSyncValidationError("updated_at exceeds the supported length.")
@@ -69,6 +72,7 @@ def _normalise_item(value: Any, device_id: str) -> dict[str, Any]:
         "entity": entity,
         "operation": operation,
         "record": dict(record),
+        "record_id": record_id,
         "device_id": device_id,
         "version": version,
         "updated_at": updated_at or _utcnow().isoformat(),
@@ -77,7 +81,7 @@ def _normalise_item(value: Any, device_id: str) -> dict[str, Any]:
 
 def _fingerprint(item: Mapping[str, Any]) -> str:
     payload = json.dumps(
-        {key: item[key] for key in ("module", "entity", "operation", "record", "device_id", "version", "updated_at")},
+        {key: item[key] for key in ("module", "entity", "operation", "record", "record_id", "device_id", "version", "updated_at")},
         sort_keys=True,
         separators=(",", ":"),
         ensure_ascii=False,
@@ -102,6 +106,9 @@ def _apply_event(user_id: str, item: Mapping[str, Any]) -> Any:
             "attendance": ("attendance.create", schemas.attendance_payload, services.mark_attendance),
             "assessment": ("assessments.create", schemas.assessment_payload, services.create_assessment),
         }
+        if entity == "student" and operation == "update":
+            authorize(user_id, "students.update")
+            return services.update_student(user_id, item["record_id"], record)
         if entity not in permissions or operation not in {"create", "append"}:
             raise OfflineSyncValidationError("Unsupported Elimu offline entity or operation.")
         permission, validator, service = permissions[entity]
@@ -113,6 +120,8 @@ def _apply_event(user_id: str, item: Mapping[str, Any]) -> Any:
 
         if entity == "product" and operation == "create":
             return services.create_product(user_id, schemas.product_payload(record))
+        if entity == "product" and operation == "update":
+            return services.update_product(user_id, item["record_id"], schemas.product_payload(record, partial=True))
         if entity == "inventory" and operation in {"append", "adjust"}:
             payload = schemas.inventory_payload(record)
             # An offline client may append stock movements; it may not replace
@@ -137,6 +146,8 @@ def _apply_event(user_id: str, item: Mapping[str, Any]) -> Any:
             raise OfflineSyncValidationError("farm_id is required for Shamba offline records.")
         if entity == "crop" and operation == "create":
             return services.create_crop(user_id, farm_id, schemas.crop_payload(record))
+        if entity == "crop" and operation == "update":
+            return services.update_crop(user_id, farm_id, item["record_id"], schemas.crop_payload(record))
         if entity == "soil_test" and operation in {"create", "append"}:
             return services.create_soil_test(user_id, farm_id, schemas.soil_test_payload(record))
         if entity == "activity" and operation in {"create", "append"}:
