@@ -209,7 +209,7 @@ def get_active_business_for_user(user_id):
 def _require_business(user_id, allowed_roles=None, permission=None):
     """Resolve the active business and enforce its member role and verification."""
     requested_business_id = (
-        getattr(g, "jumuiya_offline_business_id", None)
+        (getattr(g, "jumuiya_offline_business_id", None) if has_request_context() else None)
         or (request.headers.get("X-Business-ID") if has_request_context() else None)
     )
     origin_business_id = business_id_for_origin(request.headers.get("Origin")) if has_request_context() else None
