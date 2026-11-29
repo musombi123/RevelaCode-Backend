@@ -9,6 +9,9 @@ on:
       - "backend/jumuiya/integration/register.py"
       - "backend/jumuiya/biashara/contracts.py"
       - "backend/jumuiya/elimu/permissions.py"
+      - "backend/jumuiya/core/identity.py"
+      - "backend/jumuiya/integration/auth_bridge.py"
+      - "tests/test_jumuiya_google_elimu_identity.py"
       - "backend/jumuiya/elimu/staff/models.py"
       - "backend/jumuiya/elimu/staff/services.py"
       - "backend/jumuiya/elimu/staff/invitation_email.py"
@@ -27,6 +30,9 @@ on:
       - "backend/jumuiya/integration/register.py"
       - "backend/jumuiya/biashara/contracts.py"
       - "backend/jumuiya/elimu/permissions.py"
+      - "backend/jumuiya/core/identity.py"
+      - "backend/jumuiya/integration/auth_bridge.py"
+      - "tests/test_jumuiya_google_elimu_identity.py"
       - "backend/jumuiya/elimu/staff/models.py"
       - "backend/jumuiya/elimu/staff/services.py"
       - "backend/tests/test_elimu_staff_permission_aliases.py"
@@ -42,6 +48,16 @@ jobs:
   admin-and-invitation-validation:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      mongodb:
+        image: mongo:7.0
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ ping: 1 }).ok'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -50,9 +66,9 @@ jobs:
       - name: Install focused backend test dependencies
         run: python -m pip install Flask pymongo pytest python-dotenv
       - name: Compile modified Jumuiya modules
-        run: python -m py_compile backend/jumuiya/sample_data.py backend/jumuiya/platform_admin_routes.py backend/jumuiya/integration/register.py backend/jumuiya/biashara/contracts.py backend/jumuiya/elimu/permissions.py backend/jumuiya/elimu/staff/models.py backend/jumuiya/elimu/staff/services.py backend/jumuiya/elimu/staff/invitation_email.py
-      - name: Test scoped samples and staff invitation safeguards
+        run: python -m py_compile backend/jumuiya/core/identity.py backend/jumuiya/integration/auth_bridge.py backend/jumuiya/sample_data.py backend/jumuiya/platform_admin_routes.py backend/jumuiya/integration/register.py backend/jumuiya/biashara/contracts.py backend/jumuiya/elimu/permissions.py backend/jumuiya/elimu/staff/models.py backend/jumuiya/elimu/staff/services.py backend/jumuiya/elimu/staff/invitation_email.py
+      - name: Test Jumuiya identity, roles and staff invitation safeguards
         env:
           PYTHONPATH: .
           MONGO_URI: mongodb://127.0.0.1:27017/jumuiya_admin_invitation_test
-        run: python -m pytest -q tests/test_jumuiya_sample_data.py tests/test_biashara_invitation_contract.py backend/tests/test_elimu_staff_permission_aliases.py backend/tests/test_staff_invitation_delivery.py backend/tests/test_staff_invitation_email.py
+        run: python -m pytest -q tests/test_jumuiya_google_elimu_identity.py tests/test_jumuiya_sample_data.py tests/test_biashara_invitation_contract.py backend/tests/test_elimu_staff_permission_aliases.py backend/tests/test_staff_invitation_delivery.py backend/tests/test_staff_invitation_email.py

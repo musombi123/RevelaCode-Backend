@@ -25,9 +25,11 @@ def normalize_user(raw_user: dict) -> dict:
     # USER ID
     # -----------------------------------------------------
 
+    # Keep Jumuiya aligned with the platform JWT subject, which prefers MongoDB _id.
+    # Provider or legacy `id` values must not shadow the authenticated account ID.
     user_id = (
-        raw_user.get("id")
-        or raw_user.get("_id")
+        raw_user.get("_id")
+        or raw_user.get("id")
         or raw_user.get("user_id")
     )
 
