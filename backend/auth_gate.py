@@ -1552,12 +1552,51 @@ def login():
     # -----------------------------------------------------
     # OPTIONAL SECOND FACTOR
     # -----------------------------------------------------
-    # Two-step verification is opt-in for every account, including platform
-    # administrators and support users. Users who enable it receive only a
-    # short-lived challenge until the authenticator/recovery code is verified.
-    # Accounts that leave it disabled receive the normal authenticated session.
+    # Two-step verification remains optional for ordinary accounts. Privileged
+    # administrators/directors are required to enroll before any access token is issued.
     actual_user_id = str(user.get("_id") or user.get("id") or user.get("user_id") or "").strip()
     mfa_enabled = user.get("mfa_enabled") is True and bool(user.get("mfa_secret_enc"))
+
+    # Privileged accounts must enroll in an authenticator before receiving
+    # a normal access token. Include account-level admin/director roles; a
+    # school membership role that is not mirrored on the account must also
+    # be protected at the Elimu authorization boundary.
+    raw_roles = user.get("roles")
+    if isinstance(raw_roles, str):
+        raw_roles = [raw_roles]
+    account_roles = {
+        str(value).strip().casefold()
+        for value in (raw_roles if isinstance(raw_roles, (list, tuple, set)) else [])
+        if str(value or "").strip()
+    }
+    account_roles.add(str(role or "").strip().casefold())
+    privileged_roles = {
+        "admin", "platform_admin", "super_admin", "revelacode_admin",
+        "owner", "director", "principal", "school_admin", "school_owner",
+        "school_director",
+    }
+    is_privileged_account = bool(account_roles.intersection(privileged_roles))
+
+    if is_privileged_account and not mfa_enabled:
+        from backend.mfa_routes import _challenge_token
+        try:
+            enrollment_token = _challenge_token(user, "mfa_enrollment")
+        except Exception:
+            return jsonify(
+                success=False,
+                code="mfa_enrollment_unavailable",
+                message="Authenticator enrollment is required, but the security challenge could not be created. Try again.",
+            ), 503
+        return jsonify(
+            success=True,
+            authenticated=False,
+            mfa_required=True,
+            mfa_setup_required=True,
+            challenge_token=enrollment_token,
+            expires_in=300,
+            role=role,
+            message="This privileged account must enable an authenticator before it can access RevelaCode.",
+        ), 200
 
     if mfa_enabled:
         # The device credential is an opaque secret issued after a successful
@@ -1570,7 +1609,7 @@ def login():
             or request.cookies.get("revela_trusted_device")
             or ""
         ).strip()
-        if trusted_device_matches(user, presented_device_token):
+        if not is_privileged_account and trusted_device_matches(user, presented_device_token):
             trusted_token = create_access_token(user, mfa_verified=True)
             trusted_redirect = "/dashboard"
             if str(role or "").strip().casefold() in PLATFORM_ADMIN_ROLES:
