@@ -48,7 +48,7 @@ def _normalise_item(value: Any, device_id: str) -> dict[str, Any]:
     if not entity or len(entity) > 64:
         raise OfflineSyncValidationError("entity is required and must be at most 64 characters.")
     if operation not in {"create", "append", "adjust", "update"}:
-        raise OfflineSyncValidationError("Only create, append and adjust operations are accepted.")
+        raise OfflineSyncValidationError("Only create, append, adjust and update operations are accepted.")
     record = item.get("record")
     if not isinstance(record, Mapping):
         raise OfflineSyncValidationError("record must be a JSON object.")
