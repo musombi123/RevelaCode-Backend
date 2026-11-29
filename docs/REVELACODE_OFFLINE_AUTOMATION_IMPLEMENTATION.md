@@ -7,7 +7,7 @@ This branch introduces the first shared API and client persistence contracts. It
 - Flask remains the authenticated application edge.
 - Existing Elimu sync remains intact at `/api/jumuiya/elimu/sync`.
 - The new cross-hub batch endpoint is `POST /api/jumuiya/sync/batch`, capped at 100 events and authenticated through the existing Jumuiya identity bridge.
-- The new event-message endpoint is `POST /api/jumuiya/revelaai/automate`. It uses fixed, reviewed event templates and bounded context; it never asks a user for a prompt.
+- The new event-message endpoint is `POST /api/jumuiya/revelaai/automate`. It uses fixed, reviewed event templates and bounded context; it never asks a user for a prompt. The shared Elimu/Jumuiya API queue now sends supported offline student, fee, attendance, assessment, product, stock movement, sale, expense, crop, soil-test, farm activity and harvest writes through the same native outbox.
 - The shared API offline queue now routes these supported create/append events into the SQLite outbox: Elimu students, fees, attendance and assessments; Biashara products, inventory add/remove movements, sales and expenses; Shamba crops, soil tests, activities and harvests. These call existing domain services during sync. Selected Biashara business IDs are persisted with each outbox event and revalidated against membership/role checks server-side. Community and Faith message templates are present; community/Faith record writes are not yet in the offline dispatcher.
 - Stock movements accept append-only `add` and `remove` events. Offline `set` operations are rejected because a stale stock snapshot must never overwrite a newer balance.
 
@@ -79,7 +79,7 @@ CREATE TABLE crops (
 );
 CREATE TABLE sync_queue (
   event_id TEXT PRIMARY KEY, scope TEXT NOT NULL, module TEXT NOT NULL,
-  entity TEXT NOT NULL, operation TEXT NOT NULL, record_id TEXT,
+  entity TEXT NOT NULL, operation TEXT NOT NULL, record_id TEXT, business_id TEXT,
   payload BLOB NOT NULL, device_id TEXT NOT NULL, version INTEGER NOT NULL,
   updated_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
   attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT, created_at TEXT NOT NULL
