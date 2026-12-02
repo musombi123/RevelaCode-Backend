@@ -292,7 +292,7 @@ def _challenge_user(token: str, purpose: str) -> tuple[dict, dict]:
         raise MfaFailure("challenge_used", "This verification challenge has already been used. Sign in again.", 401)
     attempts = int(user.get("mfa_challenge_attempts") or 0)
     if attempts >= MAX_CHALLENGE_ATTEMPTS:
-        _save_user(user, unset=["mfa_challenge_id", "mfa_challenge_purpose", "mfa_challenge_attempts"])
+        _save_user(user, unset=["mfa_challenge_id", "mfa_challenge_purpose", "mfa_challenge_attempts", "mfa_email_code_hash", "mfa_email_code_expires_at", "mfa_email_code_sent_at"])
         raise MfaFailure("too_many_attempts", "Too many incorrect codes. Sign in again to retry.", 429)
     return user, claims
 
@@ -470,7 +470,9 @@ def revoke_trusted_device(device_id: str):
 
 
 def _email_mfa_recipient(user: dict) -> str:
-    candidate = str(user.get("email") or user.get("contact") or "").strip()
+    contact = str(user.get("contact") or "").strip()
+    email = str(user.get("email") or "").strip()
+    candidate = contact if "@" in contact else (email if user.get("email_verified") is True else "")
     if "@" not in candidate or "." not in candidate.rsplit("@", 1)[-1]:
         return ""
     return candidate
