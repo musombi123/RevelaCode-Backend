@@ -736,6 +736,7 @@ def mfa_status():
             enabled=enabled,
             method="totp" if enabled else None,
             recovery_codes_remaining=len(user.get("mfa_recovery_code_hashes") or []) if enabled else 0,
+            trust_days=TRUSTED_DEVICE_DAYS,
             email_available=bool(_email_mfa_recipient(user)),
             methods=(["totp", "email"] if enabled and _email_mfa_recipient(user) else (["totp"] if enabled else [])),
         ), 200
