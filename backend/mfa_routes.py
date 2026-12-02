@@ -330,7 +330,7 @@ def _record_failed_attempt(user: dict) -> None:
 
 
 try:
-    TRUSTED_DEVICE_DAYS = max(1, min(90, int(os.getenv("MFA_TRUSTED_DEVICE_DAYS", "30"))))
+    TRUSTED_DEVICE_DAYS = max(1, min(365, int(os.getenv("MFA_TRUSTED_DEVICE_DAYS", "365"))))
 except (TypeError, ValueError):
     TRUSTED_DEVICE_DAYS = 30
 MAX_TRUSTED_DEVICES = 10
