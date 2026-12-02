@@ -367,6 +367,23 @@ class TotpMfaIntegrationTests(unittest.TestCase):
         self.assertEqual(replay.status_code, 401, replay.get_json())
 
 
+    @patch("backend.mfa_routes.send_verification_email")
+    def test_email_mfa_code_expires_after_five_minutes(self, send_email):
+        sent = {}
+        send_email.side_effect = lambda recipient, code, purpose: sent.update({"code": code})
+        login = self.client.post(
+            "/api/login",
+            json={"contact": self.user["contact"], "password": "correct horse battery staple"},
+        ).get_json()
+        self.assertTrue(login["email_available"])
+        self.user["mfa_email_code_expires_at"] = time.time() - 1
+        expired = self.client.post(
+            "/api/auth/mfa/login-verify",
+            json={"challenge_token": login["challenge_token"], "code": sent["code"], "method": "email"},
+        )
+        self.assertEqual(expired.status_code, 401, expired.get_json())
+
+
 
 if __name__ == "__main__":
     unittest.main()
