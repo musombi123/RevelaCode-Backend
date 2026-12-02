@@ -234,6 +234,15 @@ class TotpMfaIntegrationTests(unittest.TestCase):
         protected = self.client.get("/api/private-test", headers=admin_headers)
         self.assertEqual(protected.status_code, 200, protected.get_json())
 
+        trusted_admin_login = self.client.post(
+            "/api/login",
+            base_url="https://localhost",
+            json={"contact": self.user["contact"], "password": "correct horse battery staple"},
+        )
+        self.assertEqual(trusted_admin_login.status_code, 200, trusted_admin_login.get_json())
+        self.assertTrue(trusted_admin_login.get_json().get("trusted_device"))
+        self.assertNotIn("mfa_required", trusted_admin_login.get_json())
+
 
     def test_trusted_device_skips_mfa_until_revoked(self):
         secret = mfa._new_secret()
