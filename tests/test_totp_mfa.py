@@ -301,6 +301,12 @@ class TotpMfaIntegrationTests(unittest.TestCase):
 
     @patch("backend.mfa_routes.send_verification_email")
     def test_email_mfa_code_verifies_new_device_and_trusts_it(self, send_email):
+        secret = mfa._new_secret()
+        self.user.update({
+            "mfa_enabled": True,
+            "mfa_secret_enc": mfa._encrypt_secret(secret),
+            "mfa_recovery_code_hashes": [],
+        })
         sent = {}
         send_email.side_effect = lambda recipient, code, purpose: sent.update({
             "recipient": recipient, "code": code, "purpose": purpose
@@ -348,6 +354,12 @@ class TotpMfaIntegrationTests(unittest.TestCase):
 
     @patch("backend.mfa_routes.send_verification_email")
     def test_email_mfa_code_expires_and_is_single_use(self, send_email):
+        secret = mfa._new_secret()
+        self.user.update({
+            "mfa_enabled": True,
+            "mfa_secret_enc": mfa._encrypt_secret(secret),
+            "mfa_recovery_code_hashes": [],
+        })
         sent = {}
         send_email.side_effect = lambda recipient, code, purpose: sent.update({"code": code})
         login = self.client.post(
@@ -369,6 +381,12 @@ class TotpMfaIntegrationTests(unittest.TestCase):
 
     @patch("backend.mfa_routes.send_verification_email")
     def test_email_mfa_code_expires_after_five_minutes(self, send_email):
+        secret = mfa._new_secret()
+        self.user.update({
+            "mfa_enabled": True,
+            "mfa_secret_enc": mfa._encrypt_secret(secret),
+            "mfa_recovery_code_hashes": [],
+        })
         sent = {}
         send_email.side_effect = lambda recipient, code, purpose: sent.update({"code": code})
         login = self.client.post(
