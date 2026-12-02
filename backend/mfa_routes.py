@@ -490,11 +490,18 @@ def _issue_email_mfa_code(user: dict) -> bool:
     recipient = _email_mfa_recipient(user)
     if not recipient:
         return False
+    now_ts = time.time()
+    last_sent = float(user.get("mfa_email_code_sent_at") or 0)
+    existing_hash = str(user.get("mfa_email_code_hash") or "")
+    existing_expiry = float(user.get("mfa_email_code_expires_at") or 0)
+    # Reuse the still-live code during the resend cooldown rather than
+    # sending a new email on every repeated password submission.
+    if existing_hash and existing_expiry > now_ts and last_sent and now_ts - last_sent < 60:
+        return True
     code = f"{secrets.randbelow(1_000_000):06d}"
     # Persist only a keyed hash. The plaintext code is sent once and never
     # returned in an API response or written to application logs.
     send_verification_email(recipient, code, purpose="mfa_login")
-    now_ts = time.time()
     _save_user(user, {
         "mfa_email_code_hash": _email_mfa_hash(code),
         "mfa_email_code_expires_at": now_ts + CHALLENGE_SECONDS,
