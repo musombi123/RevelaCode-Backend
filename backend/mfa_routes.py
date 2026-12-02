@@ -655,7 +655,7 @@ def enforce_mfa_for_authenticated_api_requests():
         "/api/login", "/api/auth/login", "/api/register",
         "/api/request-code", "/api/verify", "/api/request-reset",
         "/api/verify-reset", "/api/reset-password",
-        "/api/auth/mfa/login-verify", "/api/auth/mfa/setup",
+        "/api/auth/mfa/login-verify", "/api/auth/mfa/email/resend", "/api/auth/mfa/setup",
         "/api/auth/mfa/enable",
     }
     if request.path in exempt_paths:
