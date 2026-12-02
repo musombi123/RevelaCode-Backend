@@ -21,7 +21,7 @@ from flask import Blueprint, jsonify, request
 from werkzeug.security import check_password_hash
 
 from backend import auth_gate as auth
-from backend.email_service import send_security_notice
+from backend.email_service import send_security_notice, send_verification_email
 
 try:
     import qrcode
@@ -324,7 +324,7 @@ def _record_failed_attempt(user: dict) -> None:
     fields = {"mfa_challenge_attempts": attempts}
     unset = []
     if attempts >= MAX_CHALLENGE_ATTEMPTS:
-        unset = ["mfa_challenge_id", "mfa_challenge_purpose", "mfa_challenge_attempts"]
+        unset = ["mfa_challenge_id", "mfa_challenge_purpose", "mfa_challenge_attempts", "mfa_email_code_hash", "mfa_email_code_expires_at", "mfa_email_code_sent_at"]
     _save_user(user, fields if not unset else {}, unset=unset)
 
 
@@ -469,8 +469,76 @@ def revoke_trusted_device(device_id: str):
         return _error_response(exc)
 
 
+def _email_mfa_recipient(user: dict) -> str:
+    candidate = str(user.get("email") or user.get("contact") or "").strip()
+    if "@" not in candidate or "." not in candidate.rsplit("@", 1)[-1]:
+        return ""
+    return candidate
+
+
+def _email_mfa_hash(code: str) -> str:
+    return hmac.new(
+        (auth.JWT_SECRET + ":revelacode-email-mfa").encode("utf-8"),
+        str(code or "").encode("ascii", errors="ignore"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def _issue_email_mfa_code(user: dict) -> bool:
+    recipient = _email_mfa_recipient(user)
+    if not recipient:
+        return False
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    # Persist only a keyed hash. The plaintext code is sent once and never
+    # returned in an API response or written to application logs.
+    send_verification_email(recipient, code, purpose="mfa_login")
+    now_ts = time.time()
+    _save_user(user, {
+        "mfa_email_code_hash": _email_mfa_hash(code),
+        "mfa_email_code_expires_at": now_ts + CHALLENGE_SECONDS,
+        "mfa_email_code_sent_at": now_ts,
+    })
+    return True
+
+
+def _verify_email_mfa_code(user: dict, code: str) -> bool:
+    submitted = str(code or "").strip()
+    if len(submitted) != 6 or not submitted.isdigit():
+        return False
+    stored = str(user.get("mfa_email_code_hash") or "")
+    expires_at = float(user.get("mfa_email_code_expires_at") or 0)
+    if not stored or expires_at < time.time():
+        return False
+    if not hmac.compare_digest(stored, _email_mfa_hash(submitted)):
+        return False
+    _save_user(user, unset=["mfa_email_code_hash", "mfa_email_code_expires_at", "mfa_email_code_sent_at"])
+    return True
+
+
+@mfa_bp.post("/api/auth/mfa/email/resend")
+def mfa_email_resend():
+    data = request.get_json(silent=True) or {}
+    token = str(data.get("challenge_token") or "").strip()
+    if not token:
+        return jsonify(success=False, code="challenge_required", message="Sign-in verification has expired. Sign in again."), 400
+    try:
+        user, _ = _challenge_user(token, "mfa_login")
+        recipient = _email_mfa_recipient(user)
+        if not recipient:
+            raise MfaFailure("email_mfa_unavailable", "There is no verified email address available for this account.", 400)
+        last_sent = float(user.get("mfa_email_code_sent_at") or 0)
+        remaining = int(60 - (time.time() - last_sent))
+        if remaining > 0:
+            raise MfaFailure("email_mfa_cooldown", f"Wait {remaining} seconds before requesting another email code.", 429)
+        if not _issue_email_mfa_code(user):
+            raise MfaFailure("email_mfa_unavailable", "Email verification is unavailable for this account.", 400)
+        return jsonify(success=True, message="A new six-digit sign-in code has been sent to your account email.", expires_in=CHALLENGE_SECONDS), 200
+    except MfaFailure as exc:
+        return _error_response(exc)
+
+
 def _consume_challenge(user: dict) -> dict:
-    return _save_user(user, unset=["mfa_challenge_id", "mfa_challenge_purpose", "mfa_challenge_attempts"])
+    return _save_user(user, unset=["mfa_challenge_id", "mfa_challenge_purpose", "mfa_challenge_attempts", "mfa_email_code_hash", "mfa_email_code_expires_at", "mfa_email_code_sent_at"])
 
 
 def _factor_match(user: dict, code: str) -> tuple[bool, int | None]:
@@ -666,6 +734,8 @@ def mfa_status():
             enabled=enabled,
             method="totp" if enabled else None,
             recovery_codes_remaining=len(user.get("mfa_recovery_code_hashes") or []) if enabled else 0,
+            email_available=bool(_email_mfa_recipient(user)),
+            methods=(["totp", "email"] if enabled and _email_mfa_recipient(user) else (["totp"] if enabled else [])),
         ), 200
     except MfaFailure as exc:
         return _error_response(exc)
@@ -780,15 +850,26 @@ def mfa_login_verify():
     data = request.get_json(silent=True) or {}
     token = str(data.get("challenge_token") or "").strip()
     code = str(data.get("code") or data.get("recovery_code") or "").strip()
+    method = str(data.get("method") or "totp").strip().lower()
     if not token or not code:
-        return jsonify(success=False, code="challenge_and_code_required", message="Enter your authenticator or recovery code."), 400
+        return jsonify(success=False, code="challenge_and_code_required", message="Enter your email or authenticator code."), 400
+    if method not in {"email", "totp", "recovery"}:
+        return jsonify(success=False, code="invalid_mfa_method", message="Choose email or authenticator verification."), 400
 
     try:
         user, _ = _challenge_user(token, "mfa_login")
-        matched, recovery_index = _factor_match(user, code)
+        if method == "email":
+            matched = _verify_email_mfa_code(user, code)
+            recovery_index = None
+            if not matched:
+                # Recovery codes remain a safe fallback from either method.
+                _, recovery_index = _factor_match({**user, "mfa_secret_enc": None}, code)
+                matched = recovery_index is not None
+        else:
+            matched, recovery_index = _factor_match(user, code)
         if not matched:
             _record_failed_attempt(user)
-            return jsonify(success=False, code="invalid_mfa_code", message="The authenticator or recovery code is incorrect."), 401
+            return jsonify(success=False, code="invalid_mfa_code", message="The verification code is incorrect or has expired."), 401
 
         if recovery_index is not None:
             user = _consume_recovery_code(user, recovery_index)
@@ -812,6 +893,7 @@ def mfa_login_verify():
             mfa_verified=True,
             trusted_device_expires_at=trusted_device.get("expires_at"),
             trusted_device_days=TRUSTED_DEVICE_DAYS,
+            trusted_device_token=trusted_device_token if str(data.get("client") or "").lower() in {"android", "native"} else None,
         )
         response.set_cookie(
             "revela_trusted_device",
