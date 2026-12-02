@@ -299,10 +299,6 @@ class TotpMfaIntegrationTests(unittest.TestCase):
 
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
     @patch("backend.mfa_routes.send_verification_email")
     def test_email_mfa_code_verifies_new_device_and_trusts_it(self, send_email):
         sent = {}
@@ -369,3 +365,8 @@ if __name__ == "__main__":
             json={"challenge_token": login["challenge_token"], "code": sent["code"], "method": "email"},
         )
         self.assertEqual(replay.status_code, 401, replay.get_json())
+
+
+
+if __name__ == "__main__":
+    unittest.main()
