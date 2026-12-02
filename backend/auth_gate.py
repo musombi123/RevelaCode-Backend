@@ -1592,7 +1592,7 @@ def login():
         # The device credential is an opaque secret issued after a successful
         # MFA challenge. The server stores only its hash; device labels and
         # User-Agent strings are informational and never establish trust.
-        from backend.mfa_routes import trusted_device_matches
+        from backend.mfa_routes import TRUSTED_DEVICE_DAYS, trusted_device_matches
         presented_device_token = str(
             data.get("trusted_device_token")
             or request.headers.get("X-Revela-Trusted-Device")
@@ -1671,7 +1671,7 @@ def login():
             challenge_token=challenge_token,
             expires_in=300,
             trusted_device_required=True,
-            trusted_device_days=30,
+            trusted_device_days=TRUSTED_DEVICE_DAYS,
             email_available=email_available,
             available_methods=(["totp", "email"] if email_available else ["totp"]),
             message="This device is not trusted. Verify using your authenticator app or the code sent to your email.",
