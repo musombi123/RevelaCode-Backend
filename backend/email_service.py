@@ -69,6 +69,11 @@ def send_verification_email(recipient, code, purpose="activation"):
             "address and activate your account."
         )
         sender = f"RevelaCode Support <{SUPPORT_EMAIL}>"
+    elif purpose == "mfa_login":
+        subject = "Your RevelaCode sign-in verification code"
+        heading = "Verify this sign-in"
+        explanation = "Enter this code in RevelaCode to finish signing in on a new device."
+        sender = os.getenv("EMAIL_FROM", "RevelaCode <noreply@revelacode.co.ke>").strip()
     else:
         subject = "Activate your RevelaCode account"
         heading = "Your RevelaCode activation code"
@@ -84,6 +89,7 @@ def send_verification_email(recipient, code, purpose="activation"):
     safe_code = escape(code)
     safe_heading = escape(heading)
     safe_explanation = escape(explanation)
+    expiry_minutes = 5 if purpose == "mfa_login" else 10
     payload = {
         "from": sender,
         "to": [recipient],
@@ -95,11 +101,11 @@ def send_verification_email(recipient, code, purpose="activation"):
               <h1 style="font-size:24px;margin:20px 0 10px">{safe_heading}</h1>
               <p style="font-size:15px;line-height:1.6;color:#475569">{safe_explanation}</p>
               <div style="margin:24px 0;padding:18px;background:#f1f5f9;border-radius:12px;text-align:center;font-size:32px;font-weight:700;letter-spacing:8px">{safe_code}</div>
-              <p style="font-size:13px;line-height:1.6;color:#64748b">This code expires in 10 minutes. If you did not request it, you can safely ignore this email.</p>
+              <p style="font-size:13px;line-height:1.6;color:#64748b">This code expires in {expiry_minutes} minutes. If you did not request it, you can safely ignore this email.</p>
               <p style="font-size:13px;color:#64748b;margin-top:28px">RevelaCode · Code. Innovate. Transform.</p>
             </div>
         """,
-        "text": f"{heading}\n\n{explanation}\n\nCode: {code}\n\nThis code expires in 10 minutes. If you did not request it, ignore this email.",
+        "text": f"{heading}\n\n{explanation}\n\nCode: {code}\n\nThis code expires in {expiry_minutes} minutes. If you did not request it, ignore this email.",
     }
 
     try:

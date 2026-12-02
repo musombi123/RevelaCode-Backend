@@ -234,6 +234,15 @@ class TotpMfaIntegrationTests(unittest.TestCase):
         protected = self.client.get("/api/private-test", headers=admin_headers)
         self.assertEqual(protected.status_code, 200, protected.get_json())
 
+        trusted_admin_login = self.client.post(
+            "/api/login",
+            base_url="https://localhost",
+            json={"contact": self.user["contact"], "password": "correct horse battery staple"},
+        )
+        self.assertEqual(trusted_admin_login.status_code, 200, trusted_admin_login.get_json())
+        self.assertTrue(trusted_admin_login.get_json().get("trusted_device"))
+        self.assertNotIn("mfa_required", trusted_admin_login.get_json())
+
 
     def test_trusted_device_skips_mfa_until_revoked(self):
         secret = mfa._new_secret()
@@ -296,6 +305,110 @@ class TotpMfaIntegrationTests(unittest.TestCase):
         self.assertEqual(after_revoke.status_code, 200, after_revoke.get_json())
         self.assertTrue(after_revoke.get_json()["mfa_required"])
         self.assertNotIn("access_token", after_revoke.get_json())
+
+
+
+    @patch("backend.mfa_routes.send_verification_email")
+    def test_email_mfa_code_verifies_new_device_and_trusts_it(self, send_email):
+        secret = mfa._new_secret()
+        self.user.update({
+            "mfa_enabled": True,
+            "mfa_secret_enc": mfa._encrypt_secret(secret),
+            "mfa_recovery_code_hashes": [],
+        })
+        sent = {}
+        send_email.side_effect = lambda recipient, code, purpose: sent.update({
+            "recipient": recipient, "code": code, "purpose": purpose
+        })
+        first = self.client.post(
+            "/api/login",
+            json={"contact": self.user["contact"], "password": "correct horse battery staple"},
+        )
+        self.assertEqual(first.status_code, 200, first.get_json())
+        challenge = first.get_json()
+        self.assertTrue(challenge["mfa_required"])
+        self.assertTrue(challenge["email_available"])
+        self.assertEqual(sent["recipient"], self.user["contact"])
+        self.assertEqual(sent["purpose"], "mfa_login")
+        self.assertNotIn("code", challenge)
+        self.assertIn("mfa_email_code_hash", self.user)
+        self.assertNotEqual(self.user["mfa_email_code_hash"], sent["code"])
+
+        verified = self.client.post(
+            "/api/auth/mfa/login-verify",
+            json={
+                "challenge_token": challenge["challenge_token"],
+                "code": sent["code"],
+                "method": "email",
+                "client": "android",
+            },
+        )
+        self.assertEqual(verified.status_code, 200, verified.get_json())
+        payload = verified.get_json()
+        self.assertTrue(payload["mfa_verified"])
+        self.assertTrue(payload["trusted_device_token"])
+        self.assertNotIn("mfa_email_code_hash", self.user)
+
+        second = self.client.post(
+            "/api/login",
+            json={
+                "contact": self.user["contact"],
+                "password": "correct horse battery staple",
+                "trusted_device_token": payload["trusted_device_token"],
+            },
+        )
+        self.assertEqual(second.status_code, 200, second.get_json())
+        self.assertTrue(second.get_json().get("trusted_device"))
+        self.assertNotIn("mfa_required", second.get_json())
+
+    @patch("backend.mfa_routes.send_verification_email")
+    def test_email_mfa_code_expires_and_is_single_use(self, send_email):
+        secret = mfa._new_secret()
+        self.user.update({
+            "mfa_enabled": True,
+            "mfa_secret_enc": mfa._encrypt_secret(secret),
+            "mfa_recovery_code_hashes": [],
+        })
+        sent = {}
+        send_email.side_effect = lambda recipient, code, purpose: sent.update({"code": code})
+        login = self.client.post(
+            "/api/login",
+            json={"contact": self.user["contact"], "password": "correct horse battery staple"},
+        ).get_json()
+        self.assertTrue(login["email_available"])
+        verified = self.client.post(
+            "/api/auth/mfa/login-verify",
+            json={"challenge_token": login["challenge_token"], "code": sent["code"], "method": "email"},
+        )
+        self.assertEqual(verified.status_code, 200, verified.get_json())
+        replay = self.client.post(
+            "/api/auth/mfa/login-verify",
+            json={"challenge_token": login["challenge_token"], "code": sent["code"], "method": "email"},
+        )
+        self.assertEqual(replay.status_code, 401, replay.get_json())
+
+
+    @patch("backend.mfa_routes.send_verification_email")
+    def test_email_mfa_code_expires_after_five_minutes(self, send_email):
+        secret = mfa._new_secret()
+        self.user.update({
+            "mfa_enabled": True,
+            "mfa_secret_enc": mfa._encrypt_secret(secret),
+            "mfa_recovery_code_hashes": [],
+        })
+        sent = {}
+        send_email.side_effect = lambda recipient, code, purpose: sent.update({"code": code})
+        login = self.client.post(
+            "/api/login",
+            json={"contact": self.user["contact"], "password": "correct horse battery staple"},
+        ).get_json()
+        self.assertTrue(login["email_available"])
+        self.user["mfa_email_code_expires_at"] = time.time() - 1
+        expired = self.client.post(
+            "/api/auth/mfa/login-verify",
+            json={"challenge_token": login["challenge_token"], "code": sent["code"], "method": "email"},
+        )
+        self.assertEqual(expired.status_code, 401, expired.get_json())
 
 
 

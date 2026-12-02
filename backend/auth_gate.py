@@ -1592,14 +1592,14 @@ def login():
         # The device credential is an opaque secret issued after a successful
         # MFA challenge. The server stores only its hash; device labels and
         # User-Agent strings are informational and never establish trust.
-        from backend.mfa_routes import trusted_device_matches
+        from backend.mfa_routes import TRUSTED_DEVICE_DAYS, trusted_device_matches
         presented_device_token = str(
             data.get("trusted_device_token")
             or request.headers.get("X-Revela-Trusted-Device")
             or request.cookies.get("revela_trusted_device")
             or ""
         ).strip()
-        if not is_privileged_account and trusted_device_matches(user, presented_device_token):
+        if trusted_device_matches(user, presented_device_token):
             trusted_token = create_access_token(user, mfa_verified=True)
             trusted_redirect = "/dashboard"
             if str(role or "").strip().casefold() in PLATFORM_ADMIN_ROLES:
@@ -1644,9 +1644,20 @@ def login():
                 else {"$or": [{"id": actual_user_id}, {"user_id": actual_user_id}, {"contact": contact}]}
             )
             users_col.update_one(user_query, {"$set": challenge_fields})
+            user = users_col.find_one(user_query) or {**user, **challenge_fields}
         else:
             user.update(challenge_fields)
             save_user_to_file(user)
+
+        # Email is offered as an alternative factor when the account has an
+        # email address. A delivery outage must not disable the authenticator path.
+        email_available = False
+        try:
+            from backend.mfa_routes import _issue_email_mfa_code
+            email_available = _issue_email_mfa_code(user)
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception("Could not send sign-in MFA email")
 
         challenge_token = jwt.encode(
             challenge_payload,
@@ -1660,8 +1671,10 @@ def login():
             challenge_token=challenge_token,
             expires_in=300,
             trusted_device_required=True,
-            trusted_device_days=30,
-            message="This device is not trusted. Verify with your authenticator to sign in and trust this device for a limited period.",
+            trusted_device_days=TRUSTED_DEVICE_DAYS,
+            email_available=email_available,
+            available_methods=(["totp", "email"] if email_available else ["totp"]),
+            message="This device is not trusted. Verify using your authenticator app or the code sent to your email.",
         ), 200
 
     # -----------------------------------------------------

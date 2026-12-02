@@ -1,29 +1,56 @@
-# RevelaCode TOTP MFA deployment
+# RevelaCode multi-factor authentication deployment
 
-RevelaCode's authenticator-based multi-factor authentication does not require Twilio, SMS, or a paid verification service. TOTP codes are generated locally by an authenticator app and verified by the existing Flask backend.
+RevelaCode supports two second-factor choices for enrolled accounts:
 
-## Configure the encryption key before enrolling users
+- **Authenticator app (TOTP):** RFC 6238 six-digit codes from Google Authenticator, Microsoft Authenticator, Aegis, and compatible apps.
+- **Email code:** a short-lived six-digit code sent to the account's verified email address through the existing Resend integration.
 
-Before enabling MFA in production, add a persistent secret named MFA_ENCRYPTION_KEY to the backend service's environment (for example, Render → RevelaCode Backend service → Environment). Generate a high-entropy value locally in PowerShell:
+No SMS gateway or paid authenticator subscription is required.
+
+## Configure production secrets
+
+Before enrolling production accounts, set a persistent `MFA_ENCRYPTION_KEY` on the backend service (for example, Render → RevelaCode Backend → Environment). Generate a high-entropy value locally:
 
     python -c "import secrets; print(secrets.token_urlsafe(48))"
 
-Copy the output directly into the environment variable. Do not commit the value to GitHub, put it in the frontend environment, or share it in screenshots. Keep it stable across deployments. The backend derives its Fernet-compatible encryption key from this value; if the value is changed later, previously encrypted authenticator secrets cannot be decrypted and affected users will need MFA recovery/reset.
+Keep the value stable across deployments. Do not commit it, put it in frontend environment variables, or share it in screenshots. The backend derives its Fernet-compatible key from this value. Changing it without a migration makes existing encrypted authenticator secrets unreadable.
 
-The implementation has a JWT_SECRET compatibility fallback, but a dedicated MFA_ENCRYPTION_KEY should be set before enrolling production accounts. Do not rotate either key without planning a migration.
+The implementation retains a `JWT_SECRET` compatibility fallback, but a dedicated `MFA_ENCRYPTION_KEY` is recommended.
+
+Email MFA requires the existing backend environment variables:
+
+- `RESEND_API_KEY`
+- `EMAIL_FROM` set to a sender/domain verified in Resend
+
+If email delivery is not configured or a message cannot be delivered, the login challenge still permits the authenticator-app method. The backend must never return the email code in an API response.
 
 ## User experience
 
-1. Users enable an authenticator in Account & Security, confirm their current password, scan the locally generated QR code (or enter the manual key), and verify a current six-digit code.
-2. RevelaCode displays single-use recovery codes once. Save them somewhere secure, separate from the device running the authenticator.
-3. On future sign-ins, users enter their password followed by a current authenticator code or an unused recovery code.
-4. Two-step verification is optional for all roles, including platform administrators and support accounts. Users can enable or disable it from Settings → Account Security.
-5. When an account has enabled MFA, login requires a verified authenticator or unused recovery code and protected API requests require a verified-MFA claim. Accounts that leave MFA disabled use the normal password sign-in flow.
+1. A user enables two-step verification in Account & Security, confirms their password, scans the authenticator QR code (or enters the manual key), and verifies a current six-digit code.
+2. RevelaCode displays ten single-use recovery codes once. Save them securely and separately from the authenticator device.
+3. On a device that has not been trusted, the user signs in with their password and chooses either the email code or authenticator app. Recovery codes remain an emergency fallback.
+4. After successful verification, RevelaCode remembers that browser/app installation for **365 days by default**. The lifetime can be configured with `MFA_TRUSTED_DEVICE_DAYS` (1–365 days).
+5. Subsequent password sign-ins on a trusted device do not prompt for another second factor until trust expires or is revoked. A different browser profile, cleared app data, reinstalled app, or new device has no trusted-device credential and must verify again.
+6. Users can review and revoke trusted devices from Account & Security. Revocation takes effect on the next sign-in from that device.
+
+The trusted-device credential is a random opaque secret. The backend stores only its SHA-256 hash. Browser clients receive it in an HttpOnly, Secure cookie; native Android clients store it in the encrypted secure-session vault. User-Agent strings and device labels are informational only and never establish trust.
+
+## Security controls
+
+- Email MFA codes are six digits, valid for five minutes, stored only as keyed hashes, and single-use.
+- Email resend is limited to one request per 60 seconds.
+- MFA challenges expire after five minutes and allow at most five failed code attempts.
+- TOTP uses 30-second time steps and a small clock-drift window.
+- Recovery codes are stored as hashes and consumed atomically once each.
+- Authenticator secrets are encrypted at rest.
+- Trusted devices are capped at ten active devices per account.
+- Privileged accounts must enroll MFA before accessing protected APIs; trusted-device recognition avoids repeated challenges on an already verified device.
+- Protected API requests require a backend-issued JWT with a verified-MFA claim.
 
 ## Recovery and operations
 
-- Recovery codes are stored as hashes and are accepted once each.
-- Authenticator secrets are encrypted at rest.
-- Disabling optional MFA and rotating recovery codes require the current password and a valid authenticator or recovery code.
-- A privileged account that has lost both the authenticator and all recovery codes needs a controlled administrator-assisted recovery process; never reset MFA solely because someone can access the account's email.
-- Keep the backend clock synchronized. TOTP uses 30-second time steps and allows a small time drift window.
+- Disabling MFA and rotating recovery codes require the current password and a valid authenticator or recovery code.
+- A privileged account that has lost both its authenticator and all recovery codes needs a controlled administrator-assisted recovery process. Do not reset MFA solely because someone can access the account's email.
+- Keep backend clocks synchronized.
+- Confirm Resend sender verification and delivery logs when users report missing email codes.
+- Never log plaintext email codes, authenticator secrets, recovery codes, or trusted-device tokens.
