@@ -1054,6 +1054,10 @@ def mfa_login_verify():
             token_type="Bearer",
             expires_in=auth.JWT_EXPIRES_HOURS * 60 * 60,
             mfa_verified=True,
+            # Preserve the legacy response keys; no credential is issued until
+            # the user explicitly calls POST /api/auth/trust-device.
+            trusted_device_token=None,
+            trusted_device_expires_at=None,
             trusted_device_offer=True,
             trusted_device_days=TRUSTED_DEVICE_DAYS,
         ), 200
