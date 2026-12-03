@@ -569,8 +569,8 @@ def reset_password():
     # Revoke remembered devices before committing the password change. If
     # account-security storage is unavailable, fail closed and do not change it.
     try:
-        from backend.mfa_routes import revoke_all_trusted_devices
-        revoke_all_trusted_devices(user, "password_reset")
+        from backend.trusted_device_store import revoke_all_trusted_devices
+        revoke_all_trusted_devices(user, "password_reset", users_collection=users_col)
     except Exception:
         logger.exception("Could not revoke trusted devices before password reset")
         return jsonify(success=False, message="Account security is temporarily unavailable. Please retry the password reset."), 503
