@@ -394,11 +394,20 @@ def _device_label() -> str:
 
 def _trusted_device_docs(user: dict) -> list[dict]:
     collection = _trusted_devices_collection()
-    uid = _user_id(user)
-    if collection is not None:
-        return list(collection.find({"user_id": uid}))
     legacy = user.get("mfa_trusted_devices")
-    return [item for item in legacy if isinstance(item, dict)] if isinstance(legacy, list) else []
+    legacy_devices = [item for item in legacy if isinstance(item, dict)] if isinstance(legacy, list) else []
+    if collection is None:
+        return legacy_devices
+
+    stored = list(collection.find({"user_id": _user_id(user)}))
+    stored_ids = {str(item.get("id") or "") for item in stored}
+    # Keep pre-migration embedded records usable during a rolling deployment.
+    # The migration moves these into the collection; no token is ever reissued.
+    for item in legacy_devices:
+        legacy_id = str(item.get("id") or "")
+        if legacy_id and legacy_id not in stored_ids:
+            stored.append({**item, "_legacy_embedded": True})
+    return stored
 
 
 def trusted_device_matches(user: dict, token: str | None) -> bool:
@@ -423,15 +432,19 @@ def trusted_device_matches(user: dict, token: str | None) -> bool:
         if not expiry or expiry <= now_dt or device.get("revoked_at"):
             return False
         next_expiry = now_dt + timedelta(days=TRUSTED_DEVICE_DAYS)
-        if collection is not None:
+        if collection is not None and device.get("_id") is not None and not device.get("_legacy_embedded"):
             collection.update_one(
                 {"_id": device["_id"], "user_id": _user_id(user), "token_hash": stored_hash},
                 {"$set": {"last_used_at": now_dt, "expires_at": next_expiry}},
             )
         else:
-            device["last_used_at"] = now_dt.isoformat()
-            device["expires_at"] = next_expiry.isoformat()
-            _save_user(user, {"mfa_trusted_devices": _trusted_device_docs(user)})
+            legacy_devices = user.get("mfa_trusted_devices")
+            if isinstance(legacy_devices, list):
+                for legacy_device in legacy_devices:
+                    if isinstance(legacy_device, dict) and str(legacy_device.get("id") or "") == str(device.get("id") or ""):
+                        legacy_device["last_used_at"] = now_dt.isoformat()
+                        legacy_device["expires_at"] = next_expiry.isoformat()
+                _save_user(user, {"mfa_trusted_devices": legacy_devices})
         import logging
         logging.getLogger(__name__).info("trusted_device_used user_id=%s device_id=%s", _user_id(user), device.get("id"))
         return True
@@ -587,12 +600,12 @@ def revoke_trusted_device(device_id: str):
         current_hash = _trusted_device_hash(presented_token) if presented_token else ""
         collection = _trusted_devices_collection()
         was_current = False
-        if collection is not None:
-            existing = collection.find_one({"user_id": _user_id(user), "id": str(device_id)})
-            if existing and current_hash:
+        existing = collection.find_one({"user_id": _user_id(user), "id": str(device_id)}) if collection is not None else None
+        if existing is not None:
+            if current_hash:
                 was_current = hmac.compare_digest(str(existing.get("token_hash") or ""), current_hash)
             result = collection.update_one(
-                {"user_id": _user_id(user), "id": str(device_id), "revoked_at": None},
+                {"_id": existing["_id"], "user_id": _user_id(user), "revoked_at": None},
                 {"$set": {"revoked_at": now_dt, "token_hash": ""}},
             )
             found = result.modified_count > 0
