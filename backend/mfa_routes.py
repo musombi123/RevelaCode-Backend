@@ -348,7 +348,7 @@ def _trusted_devices_collection():
 
 
 def _trusted_device_hash(token: str) -> str:
-    return hashlib.sha256(str(token).encode("utf-8")).hexdigest()
+    return hashlib.sha256(("revelacode-trusted-device:" + str(token)).encode("utf-8")).hexdigest()
 
 
 def _device_platform() -> str:
