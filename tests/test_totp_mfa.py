@@ -501,5 +501,63 @@ class TotpMfaIntegrationTests(unittest.TestCase):
         self.assertTrue(all(device.get("revoked_at") for device in self.user["mfa_trusted_devices"]))
 
 
+    def test_browser_trust_uses_secure_cookie_and_remove_all_revokes_every_device(self):
+        secret = mfa._new_secret()
+        self.user.update({
+            "mfa_enabled": True,
+            "mfa_secret_enc": mfa._encrypt_secret(secret),
+            "mfa_recovery_code_hashes": [],
+        })
+        challenge = self.client.post(
+            "/api/login",
+            json={"contact": self.user["contact"], "password": "correct horse battery staple"},
+        ).get_json()
+        verified = self.client.post(
+            "/api/auth/mfa/login-verify",
+            json={"challenge_token": challenge["challenge_token"], "code": mfa._totp_at(secret)},
+        ).get_json()
+        headers = {"Authorization": "Bearer " + verified["access_token"]}
+        trust = self.client.post(
+            "/api/auth/trust-device",
+            base_url="https://localhost",
+            headers=headers,
+            json={"client": "web"},
+        )
+        self.assertEqual(trust.status_code, 201, trust.get_json())
+        cookie = trust.headers.get("Set-Cookie", "")
+        self.assertIn("revela_trusted_device=", cookie)
+        self.assertIn("HttpOnly", cookie)
+        self.assertIn("Secure", cookie)
+        self.assertIn("SameSite=None", cookie)
+        self.assertIsNone(trust.get_json().get("trusted_device_token"))
+
+        next_login = self.client.post(
+            "/api/login",
+            base_url="https://localhost",
+            json={"contact": self.user["contact"], "password": "correct horse battery staple"},
+        )
+        self.assertTrue(next_login.get_json().get("trusted_device"))
+        session_headers = {"Authorization": "Bearer " + next_login.get_json()["access_token"]}
+        devices = self.client.get(
+            "/api/auth/trusted-devices",
+            base_url="https://localhost",
+            headers=session_headers,
+        )
+        self.assertTrue(devices.get_json()["devices"][0]["current_device"])
+
+        removed = self.client.delete(
+            "/api/auth/trusted-devices",
+            base_url="https://localhost",
+            headers=session_headers,
+        )
+        self.assertEqual(removed.status_code, 200, removed.get_json())
+        after_remove = self.client.post(
+            "/api/login",
+            base_url="https://localhost",
+            json={"contact": self.user["contact"], "password": "correct horse battery staple"},
+        )
+        self.assertTrue(after_remove.get_json()["mfa_required"])
+
+
 if __name__ == "__main__":
     unittest.main()
