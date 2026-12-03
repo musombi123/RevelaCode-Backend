@@ -273,7 +273,7 @@ def _current_user() -> tuple[dict, dict]:
     if int(claims.get("token_version") or 0) != int(user.get("token_version") or 0):
         raise MfaFailure("session_revoked", "This session has been revoked. Sign in again.", 401)
     status = str(user.get("status") or "active").casefold()
-    if user.get("is_active") is False or status in {"inactive", "disabled", "suspended", "blocked", "banned", "deleted", "revoked"}:
+    if user.get("is_active") is False or status in {"inactive", "disabled", "suspended", "blocked", "banned", "deleted", "revoked", "locked"}:
         raise MfaFailure("account_inactive", "This account is not active.", 403)
     return user, claims
 
@@ -857,7 +857,7 @@ def enforce_mfa_for_authenticated_api_requests():
 
     if user:
         account_status = str(user.get("status") or "active").strip().casefold()
-        if user.get("is_active") is False or account_status in {"inactive", "disabled", "suspended", "blocked", "banned", "deleted", "revoked", "pending_invitation"}:
+        if user.get("is_active") is False or account_status in {"inactive", "disabled", "suspended", "blocked", "banned", "deleted", "revoked", "pending_invitation", "locked"}:
             return jsonify(success=False, authenticated=False, code="account_inactive", message="This account is not active."), 403
         if int(claims.get("token_version") or 0) != int(user.get("token_version") or 0):
             return jsonify(success=False, authenticated=False, code="session_revoked", message="This session has been revoked. Sign in again."), 401
