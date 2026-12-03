@@ -1479,7 +1479,7 @@ def login():
     account_status = str(user.get("status") or "active").strip().casefold()
     if user.get("is_active") is False or account_status in {
         "inactive", "disabled", "suspended", "blocked", "banned",
-        "deleted", "revoked", "pending_invitation",
+        "deleted", "revoked", "pending_invitation", "locked",
     }:
         return jsonify(
             success=False,
