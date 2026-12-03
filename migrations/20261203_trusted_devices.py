@@ -1,6 +1,6 @@
 """Create the dedicated trusted_devices collection and migrate legacy MFA records.
 
-Run with: python migrations/20261203_trusted_devices.py
+Run with: PYTHONPATH=. python migrations/20261203_trusted_devices.py
 The migration is idempotent and never handles or stores raw trusted-device tokens.
 """
 from __future__ import annotations
