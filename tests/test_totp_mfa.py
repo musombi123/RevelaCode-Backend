@@ -456,3 +456,49 @@ class TotpMfaIntegrationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_expired_trusted_device_falls_back_to_two_factor(self):
+        secret = mfa._new_secret()
+        self.user.update({
+            "mfa_enabled": True,
+            "mfa_secret_enc": mfa._encrypt_secret(secret),
+            "mfa_recovery_code_hashes": [],
+        })
+        token, _ = mfa.issue_trusted_device(self.user)
+        self.user["mfa_trusted_devices"][0]["expires_at"] = "2000-01-01T00:00:00+00:00"
+
+        login = self.client.post(
+            "/api/login",
+            json={
+                "contact": self.user["contact"],
+                "password": "correct horse battery staple",
+                "trusted_device_token": token,
+            },
+        )
+        self.assertEqual(login.status_code, 200, login.get_json())
+        self.assertTrue(login.get_json()["mfa_required"])
+        self.assertNotIn("access_token", login.get_json())
+
+    def test_disabling_mfa_revokes_all_trusted_devices_and_sessions(self):
+        secret = mfa._new_secret()
+        self.user.update({
+            "mfa_enabled": True,
+            "mfa_secret_enc": mfa._encrypt_secret(secret),
+            "mfa_recovery_code_hashes": [],
+        })
+        mfa.issue_trusted_device(self.user)
+        session = auth.create_access_token(self.user, mfa_verified=True)
+        response = self.client.post(
+            "/api/auth/mfa/disable",
+            headers={"Authorization": "Bearer " + session},
+            json={
+                "password": "correct horse battery staple",
+                "code": mfa._totp_at(secret),
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.get_json())
+        self.assertFalse(self.user["mfa_enabled"])
+        self.assertEqual(self.user["token_version"], 1)
+        self.assertTrue(all(device.get("revoked_at") for device in self.user["mfa_trusted_devices"]))
+
