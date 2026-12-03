@@ -594,8 +594,8 @@ def _log_admin_operation(db, *, action, resource, metadata=None):
 def update_user_status(user_id):
     data = request.get_json(silent=True) or {}
     action = str(data.get("action") or "").strip().lower()
-    if action not in {"ban", "unban"}:
-        return jsonify(success=False, message="Action must be 'ban' or 'unban'."), 400
+    if action not in {"ban", "unban", "lock", "unlock"}:
+        return jsonify(success=False, message="Action must be ban, unban, lock, or unlock."), 400
 
     query = _user_query_by_id(user_id)
     if not query:
@@ -610,7 +610,7 @@ def update_user_status(user_id):
     actor = current_platform_actor()
     target_id = str(target.get("_id") or target.get("id") or target.get("user_id") or "")
     if target_id == str(actor.get("id") or ""):
-        return jsonify(success=False, message="You cannot ban or disable your own current administrator account."), 409
+        return jsonify(success=False, message="You cannot ban, lock, or disable your own current administrator account."), 409
 
     target_roles = {
         str(value).strip().casefold()
@@ -625,34 +625,41 @@ def update_user_status(user_id):
         return jsonify(success=False, message="Only the top-level RevelaCode administrator can change another platform administrator's account status."), 403
 
     now = _utc_now()
-    if action == "ban":
+    if action in {"ban", "lock"}:
+        status_value = "banned" if action == "ban" else "locked"
         updates = {
-            "status": "banned",
+            "status": status_value,
             "is_active": False,
-            "banned_at": now,
-            "banned_by": actor.get("id"),
+            "banned_at" if action == "ban" else "locked_at": now,
+            "banned_by" if action == "ban" else "locked_by": actor.get("id"),
             "updated_at": now.isoformat(),
         }
-        audit_action = "user_account_banned"
+        audit_action = "user_account_banned" if action == "ban" else "user_account_locked"
     else:
         if str(target.get("status") or "").strip().casefold() == "deleted":
-            return jsonify(success=False, message="Deleted accounts cannot be reactivated with the unban action."), 409
+            return jsonify(success=False, message="Deleted accounts cannot be reactivated."), 409
         updates = {
             "status": "active",
             "is_active": True,
-            "unbanned_at": now,
-            "unbanned_by": actor.get("id"),
+            "unbanned_at" if action == "unban" else "unlocked_at": now,
+            "unbanned_by" if action == "unban" else "unlocked_by": actor.get("id"),
             "updated_at": now.isoformat(),
         }
-        audit_action = "user_account_unbanned"
+        audit_action = "user_account_unbanned" if action == "unban" else "user_account_unlocked"
 
-    if action == "ban":
+    if action in {"ban", "lock"}:
         from backend.mfa_routes import revoke_all_trusted_devices
-        revoke_all_trusted_devices(target, "account_banned")
+        revoke_all_trusted_devices(target, "account_banned" if action == "ban" else "account_locked")
     users.update_one(query, {"$set": updates, "$inc": {"token_version": 1}})
     updated = users.find_one(query)
     _log_admin_operation(db, action=audit_action, resource=target_id, metadata={"role": target_role, "status": updates["status"]})
-    return jsonify(success=True, message=("Account banned and sign-in disabled." if action == "ban" else "Account reactivated."), user=_safe_user(updated)), 200
+    message = {
+        "ban": "Account banned and sign-in disabled.",
+        "lock": "Account locked and sign-in disabled.",
+        "unban": "Account reactivated.",
+        "unlock": "Account reactivated.",
+    }[action]
+    return jsonify(success=True, message=message, user=_safe_user(updated)), 200
 
 
 @admin_bp.route("/admin/users/<user_id>", methods=["DELETE"])
