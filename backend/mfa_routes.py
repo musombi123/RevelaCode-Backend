@@ -546,7 +546,7 @@ def trust_device():
             response.set_cookie(
                 "revela_trusted_device", raw_token,
                 max_age=TRUSTED_DEVICE_DAYS * 24 * 60 * 60,
-                httponly=True, secure=True, samesite="None", path="/api/",
+                httponly=True, secure=True, samesite="None", partitioned=True, path="/api/",
             )
         return response, 201
     except MfaFailure as exc:
@@ -630,7 +630,7 @@ def revoke_trusted_device(device_id: str):
         logging.getLogger(__name__).info("trusted_device_revoked user_id=%s device_id=%s", _user_id(user), device_id)
         response = jsonify(success=True, message="Trusted device revoked.")
         if was_current and request.cookies.get("revela_trusted_device"):
-            response.delete_cookie("revela_trusted_device", path="/api/", secure=True, httponly=True, samesite="None")
+            response.delete_cookie("revela_trusted_device", path="/api/", secure=True, httponly=True, samesite="None", partitioned=True)
         return response, 200
     except MfaFailure as exc:
         return _error_response(exc)
