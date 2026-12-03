@@ -1106,7 +1106,7 @@ def mfa_disable():
         if recovery_index is not None:
             user = _consume_recovery_code(user, recovery_index)
         revoke_all_trusted_devices(user, "mfa_disabled")
-        _save_user(user, {"mfa_enabled": False, "token_version": int(user.get("token_version") or 0) + 1}, unset=[
+        _save_user(user, {"mfa_enabled": False}, unset=[
             "mfa_secret_enc", "mfa_enabled_at", "mfa_recovery_code_hashes",
             "mfa_setup_secret_enc", "mfa_setup_expires_at", "mfa_setup_issued_at",
         ])
