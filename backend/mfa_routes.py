@@ -351,21 +351,45 @@ def _trusted_device_hash(token: str) -> str:
     return hashlib.sha256(("revelacode-trusted-device:" + str(token)).encode("utf-8")).hexdigest()
 
 
-def _device_platform() -> str:
+def _is_native_client() -> bool:
     client = str((request.get_json(silent=True) or {}).get("client") or "").strip().lower()
-    if client in {"android", "native"}:
+    return client in {"android", "native"}
+
+
+def _device_platform() -> str:
+    if _is_native_client():
         return "android"
+    agent = str(request.headers.get("User-Agent") or "").lower()
+    if "android" in agent:
+        return "android"
+    if any(value in agent for value in ("iphone", "ipad", "ipod")):
+        return "ios"
     return "web"
 
 
 def _device_label() -> str:
-    if _device_platform() == "android":
+    if _is_native_client():
         return "Android app"
     agent = str(request.headers.get("User-Agent") or "").strip()
     if not agent:
         return "Web browser"
-    # Keep the user-agent label informational; it never authenticates a device.
-    return agent[:120]
+    lowered = agent.lower()
+    browser = (
+        "Edge" if "edg/" in lowered else
+        "Chrome" if "chrome/" in lowered else
+        "Firefox" if "firefox/" in lowered else
+        "Safari" if "safari/" in lowered else
+        "Browser"
+    )
+    model = "Android" if "android" in lowered else "iPhone/iPad" if any(value in lowered for value in ("iphone", "ipad", "ipod")) else "Desktop"
+    if "android" in lowered:
+        for part in agent.split(";"):
+            candidate = part.strip()
+            if candidate.upper().startswith("SM-") or " BUILD/" in candidate.upper():
+                model = candidate.split(" Build/")[0].split(" build/")[0].strip()
+                break
+    # Labels are descriptive only; user-agent strings never establish trust.
+    return f"{model}, {browser}"[:120]
 
 
 def _trusted_device_docs(user: dict) -> list[dict]:
@@ -502,10 +526,10 @@ def trust_device():
             success=True,
             trusted=True,
             device={"id": device["id"], "device_label": device["device_label"], "platform": device["platform"], "expires_at": device["expires_at"].isoformat()},
-            trusted_device_token=raw_token if _device_platform() == "android" else None,
+            trusted_device_token=raw_token if _is_native_client() else None,
             trust_days=TRUSTED_DEVICE_DAYS,
         )
-        if _device_platform() != "android":
+        if not _is_native_client():
             response.set_cookie(
                 "revela_trusted_device", raw_token,
                 max_age=TRUSTED_DEVICE_DAYS * 24 * 60 * 60,
