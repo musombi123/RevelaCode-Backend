@@ -648,8 +648,8 @@ def update_user_status(user_id):
         audit_action = "user_account_unbanned" if action == "unban" else "user_account_unlocked"
 
     if action in {"ban", "lock"}:
-        from backend.mfa_routes import revoke_all_trusted_devices
-        revoke_all_trusted_devices(target, "account_banned" if action == "ban" else "account_locked")
+        from backend.trusted_device_store import revoke_all_trusted_devices
+        revoke_all_trusted_devices(target, "account_banned" if action == "ban" else "account_locked", db=db, users_collection=users)
     users.update_one(query, {"$set": updates, "$inc": {"token_version": 1}})
     updated = users.find_one(query)
     _log_admin_operation(db, action=audit_action, resource=target_id, metadata={"role": target_role, "status": updates["status"]})
@@ -694,7 +694,7 @@ def delete_user_account(user_id):
 
     now = _utc_now()
     from backend.mfa_routes import revoke_all_trusted_devices
-    revoke_all_trusted_devices(target, "account_deleted")
+    revoke_all_trusted_devices(target, "account_deleted", db=db, users_collection=users)
     users.update_one(query, {"$inc": {"token_version": 1}, "$set": {
         "status": "deleted",
         "is_active": False,
