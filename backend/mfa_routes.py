@@ -273,7 +273,7 @@ def _current_user() -> tuple[dict, dict]:
     if int(claims.get("token_version") or 0) != int(user.get("token_version") or 0):
         raise MfaFailure("session_revoked", "This session has been revoked. Sign in again.", 401)
     status = str(user.get("status") or "active").casefold()
-    if user.get("is_active") is False or status in {"inactive", "disabled", "suspended", "blocked", "banned", "deleted", "revoked"}:
+    if user.get("is_active") is False or status in {"inactive", "disabled", "suspended", "blocked", "banned", "deleted", "revoked", "locked"}:
         raise MfaFailure("account_inactive", "This account is not active.", 403)
     return user, claims
 
@@ -330,67 +330,175 @@ def _record_failed_attempt(user: dict) -> None:
 
 
 try:
-    TRUSTED_DEVICE_DAYS = max(1, min(365, int(os.getenv("MFA_TRUSTED_DEVICE_DAYS", "365"))))
+    TRUSTED_DEVICE_DAYS = max(1, min(365, int(os.getenv("MFA_TRUSTED_DEVICE_DAYS", "90"))))
 except (TypeError, ValueError):
-    TRUSTED_DEVICE_DAYS = 365
+    TRUSTED_DEVICE_DAYS = 90
 MAX_TRUSTED_DEVICES = 10
+
+
+def _trusted_devices_collection():
+    """Mongo collection used for trusted-device credentials in production."""
+    if not auth.MONGO_AVAILABLE:
+        return None
+    try:
+        from backend.db import db
+        return db.get_collection("trusted_devices")
+    except Exception as exc:
+        raise MfaFailure("trusted_devices_unavailable", "Account security is temporarily unavailable.", 503) from exc
 
 
 def _trusted_device_hash(token: str) -> str:
     return hashlib.sha256(("revelacode-trusted-device:" + str(token)).encode("utf-8")).hexdigest()
 
 
+def _is_native_client() -> bool:
+    client = str((request.get_json(silent=True) or {}).get("client") or "").strip().lower()
+    return client in {"android", "native"}
+
+
+def _device_platform() -> str:
+    if _is_native_client():
+        return "android"
+    agent = str(request.headers.get("User-Agent") or "").lower()
+    if "android" in agent:
+        return "android"
+    if any(value in agent for value in ("iphone", "ipad", "ipod")):
+        return "ios"
+    return "web"
+
+
+def _device_label() -> str:
+    if _is_native_client():
+        return "Android app"
+    agent = str(request.headers.get("User-Agent") or "").strip()
+    if not agent:
+        return "Web browser"
+    lowered = agent.lower()
+    browser = (
+        "Edge" if "edg/" in lowered else
+        "Chrome" if "chrome/" in lowered else
+        "Firefox" if "firefox/" in lowered else
+        "Safari" if "safari/" in lowered else
+        "Browser"
+    )
+    model = "Android" if "android" in lowered else "iPhone/iPad" if any(value in lowered for value in ("iphone", "ipad", "ipod")) else "Desktop"
+    if "android" in lowered:
+        for part in agent.split(";"):
+            candidate = part.strip()
+            if candidate.upper().startswith("SM-") or " BUILD/" in candidate.upper():
+                model = candidate.split(" Build/")[0].split(" build/")[0].strip()
+                break
+    # Labels are descriptive only; user-agent strings never establish trust.
+    return f"{model}, {browser}"[:120]
+
+
+def _trusted_device_docs(user: dict) -> list[dict]:
+    collection = _trusted_devices_collection()
+    legacy = user.get("mfa_trusted_devices")
+    legacy_devices = [item for item in legacy if isinstance(item, dict)] if isinstance(legacy, list) else []
+    if collection is None:
+        return legacy_devices
+
+    stored = list(collection.find({"user_id": _user_id(user)}))
+    stored_ids = {str(item.get("id") or "") for item in stored}
+    # Keep pre-migration embedded records usable during a rolling deployment.
+    # The migration moves these into the collection; no token is ever reissued.
+    for item in legacy_devices:
+        legacy_id = str(item.get("id") or "")
+        if legacy_id and legacy_id not in stored_ids:
+            stored.append({**item, "_legacy_embedded": True})
+    return stored
+
+
 def trusted_device_matches(user: dict, token: str | None) -> bool:
-    """Validate an opaque backend-issued trusted-device secret."""
+    """Validate a device credential and slide its expiry after successful login."""
     if not token or user.get("mfa_enabled") is not True:
         return False
-    token_hash = _trusted_device_hash(token)
+    presented_hash = _trusted_device_hash(token)
     now_dt = datetime.now(timezone.utc)
-    devices = user.get("mfa_trusted_devices")
-    if not isinstance(devices, list):
-        return False
-    for device in devices:
-        if not isinstance(device, dict):
-            continue
-        if not hmac.compare_digest(str(device.get("token_hash") or ""), token_hash):
+    collection = _trusted_devices_collection()
+    for device in _trusted_device_docs(user):
+        stored_hash = str(device.get("token_hash") or "")
+        if not stored_hash or not hmac.compare_digest(stored_hash, presented_hash):
             continue
         try:
-            expiry = datetime.fromisoformat(str(device.get("expires_at") or ""))
-            if expiry.tzinfo is None:
+            expiry = device.get("expires_at")
+            if isinstance(expiry, str):
+                expiry = datetime.fromisoformat(expiry)
+            if expiry and expiry.tzinfo is None:
                 expiry = expiry.replace(tzinfo=timezone.utc)
-        except ValueError:
+        except (TypeError, ValueError):
             return False
-        if expiry <= now_dt or device.get("revoked_at"):
+        if not expiry or expiry <= now_dt or device.get("revoked_at"):
             return False
-        device["last_used_at"] = now_dt.isoformat()
-        _save_user(user, {"mfa_trusted_devices": devices})
+        next_expiry = now_dt + timedelta(days=TRUSTED_DEVICE_DAYS)
+        if collection is not None and device.get("_id") is not None and not device.get("_legacy_embedded"):
+            collection.update_one(
+                {"_id": device["_id"], "user_id": _user_id(user), "token_hash": stored_hash},
+                {"$set": {"last_used_at": now_dt, "expires_at": next_expiry}},
+            )
+        else:
+            legacy_devices = user.get("mfa_trusted_devices")
+            if isinstance(legacy_devices, list):
+                for legacy_device in legacy_devices:
+                    if isinstance(legacy_device, dict) and str(legacy_device.get("id") or "") == str(device.get("id") or ""):
+                        legacy_device["last_used_at"] = now_dt.isoformat()
+                        legacy_device["expires_at"] = next_expiry.isoformat()
+                _save_user(user, {"mfa_trusted_devices": legacy_devices})
+        import logging
+        logging.getLogger(__name__).info("trusted_device_used user_id=%s device_id=%s", _user_id(user), device.get("id"))
         return True
+    # Do not disclose whether the credential was unknown, expired or revoked.
     return False
 
 
 def issue_trusted_device(user: dict) -> tuple[str, dict]:
-    """Create a new opaque device credential; only its hash is persisted."""
-    raw_token = secrets.token_urlsafe(40)
+    """Issue a 384-bit random token; persist only its SHA-256 digest."""
+    raw_token = secrets.token_urlsafe(48)
     now_dt = datetime.now(timezone.utc)
-    user_agent = str(request.headers.get("User-Agent") or "Unknown device")[:240]
-    device_id = secrets.token_urlsafe(12)
     device = {
-        "id": device_id,
+        "id": secrets.token_urlsafe(16),
+        "user_id": _user_id(user),
         "token_hash": _trusted_device_hash(raw_token),
-        "label": user_agent[:100],
-        "user_agent": user_agent,
-        "created_at": now_dt.isoformat(),
-        "last_used_at": now_dt.isoformat(),
-        "expires_at": (now_dt + timedelta(days=TRUSTED_DEVICE_DAYS)).isoformat(),
-        "ip_address": str(request.remote_addr or "")[:64],
+        "device_label": _device_label(),
+        "platform": _device_platform(),
+        "created_at": now_dt,
+        "last_used_at": now_dt,
+        "expires_at": now_dt + timedelta(days=TRUSTED_DEVICE_DAYS),
+        "revoked_at": None,
+        "last_ip": str(request.remote_addr or "")[:64] or None,
     }
-    existing = user.get("mfa_trusted_devices")
-    devices = [item for item in existing if isinstance(item, dict)] if isinstance(existing, list) else []
-    devices = [item for item in devices if not item.get("revoked_at") and str(item.get("expires_at") or "") > now_dt.isoformat()]
-    devices.append(device)
-    devices = devices[-MAX_TRUSTED_DEVICES:]
-    _save_user(user, {"mfa_trusted_devices": devices})
+    collection = _trusted_devices_collection()
+    if collection is not None:
+        collection.insert_one(dict(device))
+        active = list(collection.find({"user_id": _user_id(user), "revoked_at": None}).sort("created_at", -1))
+        for stale in active[MAX_TRUSTED_DEVICES:]:
+            collection.update_one({"_id": stale["_id"]}, {"$set": {"revoked_at": now_dt, "token_hash": ""}})
+    else:
+        legacy = user.get("mfa_trusted_devices")
+        devices = [item for item in legacy if isinstance(item, dict)] if isinstance(legacy, list) else []
+        devices.append({**device, "created_at": now_dt.isoformat(), "last_used_at": now_dt.isoformat(), "expires_at": device["expires_at"].isoformat()})
+        _save_user(user, {"mfa_trusted_devices": devices[-MAX_TRUSTED_DEVICES:]})
+    import logging
+    logging.getLogger(__name__).info("trusted_device_created user_id=%s device_id=%s platform=%s", _user_id(user), device["id"], device["platform"])
     return raw_token, device
+
+
+def revoke_all_trusted_devices(user: dict, reason: str = "security_change") -> None:
+    """Revoke every remembered device without deleting the audit records."""
+    now_dt = datetime.now(timezone.utc)
+    collection = _trusted_devices_collection()
+    if collection is not None:
+        collection.update_many(
+            {"user_id": _user_id(user), "revoked_at": None},
+            {"$set": {"revoked_at": now_dt, "token_hash": ""}},
+        )
+    legacy = user.get("mfa_trusted_devices")
+    if isinstance(legacy, list):
+        updated = [{**item, "revoked_at": now_dt.isoformat(), "token_hash": ""} if isinstance(item, dict) and not item.get("revoked_at") else item for item in legacy]
+        _save_user(user, {"mfa_trusted_devices": updated})
+    import logging
+    logging.getLogger(__name__).warning("trusted_devices_revoked_all user_id=%s reason=%s", _user_id(user), reason)
 
 
 def _notify_new_trusted_device(user: dict, device: dict) -> None:
@@ -398,73 +506,145 @@ def _notify_new_trusted_device(user: dict, device: dict) -> None:
     if "@" not in recipient:
         return
     message = (
-        f"A new device completed two-step verification on your RevelaCode account. "
-        f"Device: {device.get('label') or 'Unknown device'}. "
+        f"A new device was trusted on your RevelaCode account. "
+        f"Device: {device.get('device_label') or 'Unknown device'}. "
         f"Time (UTC): {device.get('created_at')}. "
-        f"IP address: {device.get('ip_address') or 'Unavailable'}. "
+        f"IP address: {device.get('last_ip') or 'Unavailable'}. "
         f"This device is trusted for {TRUSTED_DEVICE_DAYS} days unless you revoke it."
     )
     try:
-        send_security_notice(
-            recipient,
-            "New trusted device added to your RevelaCode account",
-            "New trusted device",
-            message,
-        )
+        send_security_notice(recipient, "New trusted device added to your RevelaCode account", "New trusted device", message)
     except Exception:
-        # Do not undo a verified login because a notification provider is down.
         import logging
         logging.getLogger(__name__).exception("Could not deliver new-device security notice")
 
 
+def _current_trusted_token() -> str:
+    return str(
+        request.headers.get("X-Revela-Trusted-Device")
+        or request.cookies.get("revela_trusted_device")
+        or ""
+    ).strip()
+
+
+@mfa_bp.post("/api/auth/trust-device")
+def trust_device():
+    try:
+        user, claims = _current_user()
+        if claims.get("mfa_verified") is not True or user.get("mfa_enabled") is not True:
+            raise MfaFailure("mfa_verification_required", "Complete two-step verification before trusting this device.", 403)
+        raw_token, device = issue_trusted_device(user)
+        _notify_new_trusted_device(user, device)
+        response = jsonify(
+            success=True,
+            trusted=True,
+            device={"id": device["id"], "device_label": device["device_label"], "platform": device["platform"], "expires_at": device["expires_at"].isoformat()},
+            trusted_device_token=raw_token if _is_native_client() else None,
+            trust_days=TRUSTED_DEVICE_DAYS,
+        )
+        if not _is_native_client():
+            response.set_cookie(
+                "revela_trusted_device", raw_token,
+                max_age=TRUSTED_DEVICE_DAYS * 24 * 60 * 60,
+                httponly=True, secure=True, samesite="None", path="/api/",
+            )
+        return response, 201
+    except MfaFailure as exc:
+        return _error_response(exc)
+
+
+@mfa_bp.get("/api/auth/trusted-devices")
 @mfa_bp.get("/api/auth/mfa/devices")
 def mfa_trusted_devices():
     try:
         user, _ = _current_user()
         now_dt = datetime.now(timezone.utc)
+        current_hash = _trusted_device_hash(_current_trusted_token()) if _current_trusted_token() else ""
         devices = []
-        for item in user.get("mfa_trusted_devices") or []:
-            if not isinstance(item, dict) or item.get("revoked_at"):
+        collection = _trusted_devices_collection()
+        for item in _trusted_device_docs(user):
+            if item.get("revoked_at"):
                 continue
             try:
-                expiry = datetime.fromisoformat(str(item.get("expires_at") or ""))
-                if expiry.tzinfo is None:
+                expiry = item.get("expires_at")
+                if isinstance(expiry, str):
+                    expiry = datetime.fromisoformat(expiry)
+                if expiry and expiry.tzinfo is None:
                     expiry = expiry.replace(tzinfo=timezone.utc)
-            except ValueError:
+            except (TypeError, ValueError):
                 continue
-            if expiry <= now_dt:
+            if not expiry or expiry <= now_dt:
                 continue
             devices.append({
-                "id": str(item.get("id") or ""),
-                "label": str(item.get("label") or "Trusted device"),
-                "created_at": item.get("created_at"),
-                "last_used_at": item.get("last_used_at"),
-                "expires_at": item.get("expires_at"),
+                "id": str(item.get("id") or item.get("_id") or ""),
+                "label": str(item.get("device_label") or item.get("label") or "Trusted device"),
+                "device_label": str(item.get("device_label") or item.get("label") or "Trusted device"),
+                "platform": item.get("platform") or "web",
+                "created_at": item.get("created_at").isoformat() if isinstance(item.get("created_at"), datetime) else item.get("created_at"),
+                "last_used_at": item.get("last_used_at").isoformat() if isinstance(item.get("last_used_at"), datetime) else item.get("last_used_at"),
+                "expires_at": expiry.isoformat(),
+                "current_device": bool(current_hash and hmac.compare_digest(str(item.get("token_hash") or ""), current_hash)),
             })
         return jsonify(success=True, devices=devices, trust_days=TRUSTED_DEVICE_DAYS), 200
     except MfaFailure as exc:
         return _error_response(exc)
 
 
+@mfa_bp.delete("/api/auth/trusted-devices/<device_id>")
 @mfa_bp.delete("/api/auth/mfa/devices/<device_id>")
 def revoke_trusted_device(device_id: str):
     try:
         user, _ = _current_user()
-        devices = user.get("mfa_trusted_devices")
-        if not isinstance(devices, list):
-            raise MfaFailure("device_not_found", "Trusted device not found.", 404)
-        updated = []
-        found = False
-        now_iso = datetime.now(timezone.utc).isoformat()
-        for item in devices:
-            if isinstance(item, dict) and hmac.compare_digest(str(item.get("id") or ""), str(device_id)):
-                item = {**item, "revoked_at": now_iso, "token_hash": ""}
-                found = True
-            updated.append(item)
+        now_dt = datetime.now(timezone.utc)
+        presented_token = _current_trusted_token()
+        current_hash = _trusted_device_hash(presented_token) if presented_token else ""
+        collection = _trusted_devices_collection()
+        was_current = False
+        existing = collection.find_one({"user_id": _user_id(user), "id": str(device_id)}) if collection is not None else None
+        if existing is not None:
+            if current_hash:
+                was_current = hmac.compare_digest(str(existing.get("token_hash") or ""), current_hash)
+            result = collection.update_one(
+                {"_id": existing["_id"], "user_id": _user_id(user), "revoked_at": None},
+                {"$set": {"revoked_at": now_dt, "token_hash": ""}},
+            )
+            found = result.modified_count > 0
+        else:
+            devices = user.get("mfa_trusted_devices")
+            if not isinstance(devices, list):
+                raise MfaFailure("device_not_found", "Trusted device not found.", 404)
+            found = False
+            updated = []
+            for item in devices:
+                if isinstance(item, dict) and hmac.compare_digest(str(item.get("id") or ""), str(device_id)):
+                    if current_hash:
+                        was_current = hmac.compare_digest(str(item.get("token_hash") or ""), current_hash)
+                    item = {**item, "revoked_at": now_dt.isoformat(), "token_hash": ""}
+                    found = True
+                updated.append(item)
+            if found:
+                _save_user(user, {"mfa_trusted_devices": updated})
         if not found:
             raise MfaFailure("device_not_found", "Trusted device not found.", 404)
-        _save_user(user, {"mfa_trusted_devices": updated})
-        return jsonify(success=True, message="Trusted device revoked."), 200
+        import logging
+        logging.getLogger(__name__).info("trusted_device_revoked user_id=%s device_id=%s", _user_id(user), device_id)
+        response = jsonify(success=True, message="Trusted device revoked.")
+        if was_current and request.cookies.get("revela_trusted_device"):
+            response.delete_cookie("revela_trusted_device", path="/api/", secure=True, httponly=True, samesite="None")
+        return response, 200
+    except MfaFailure as exc:
+        return _error_response(exc)
+
+
+@mfa_bp.delete("/api/auth/trusted-devices")
+def revoke_all_trusted_devices_endpoint():
+    try:
+        user, _ = _current_user()
+        revoke_all_trusted_devices(user, "user_requested")
+        response = jsonify(success=True, message="All trusted devices revoked.")
+        if request.cookies.get("revela_trusted_device"):
+            response.delete_cookie("revela_trusted_device", path="/api/", secure=True, httponly=True, samesite="None")
+        return response, 200
     except MfaFailure as exc:
         return _error_response(exc)
 
@@ -704,7 +884,7 @@ def enforce_mfa_for_authenticated_api_requests():
 
     if user:
         account_status = str(user.get("status") or "active").strip().casefold()
-        if user.get("is_active") is False or account_status in {"inactive", "disabled", "suspended", "blocked", "banned", "deleted", "revoked", "pending_invitation"}:
+        if user.get("is_active") is False or account_status in {"inactive", "disabled", "suspended", "blocked", "banned", "deleted", "revoked", "pending_invitation", "locked"}:
             return jsonify(success=False, authenticated=False, code="account_inactive", message="This account is not active."), 403
         if int(claims.get("token_version") or 0) != int(user.get("token_version") or 0):
             return jsonify(success=False, authenticated=False, code="session_revoked", message="This session has been revoked. Sign in again."), 401
@@ -886,9 +1066,9 @@ def mfa_login_verify():
         _consume_challenge(user)
 
         access_token = auth.create_access_token(user, mfa_verified=True)
-        trusted_device_token, trusted_device = issue_trusted_device(user)
-        _notify_new_trusted_device(user, trusted_device)
-        response = jsonify(
+        # Verification establishes the session only. Trust is granted later,
+        # after an explicit user choice through POST /api/auth/trust-device.
+        return jsonify(
             success=True,
             userId=_user_id(user),
             id=_user_id(user),
@@ -901,20 +1081,13 @@ def mfa_login_verify():
             token_type="Bearer",
             expires_in=auth.JWT_EXPIRES_HOURS * 60 * 60,
             mfa_verified=True,
-            trusted_device_expires_at=trusted_device.get("expires_at"),
+            # Preserve the legacy response keys; no credential is issued until
+            # the user explicitly calls POST /api/auth/trust-device.
+            trusted_device_token=None,
+            trusted_device_expires_at=None,
+            trusted_device_offer=True,
             trusted_device_days=TRUSTED_DEVICE_DAYS,
-            trusted_device_token=trusted_device_token if str(data.get("client") or "").lower() in {"android", "native"} else None,
-        )
-        response.set_cookie(
-            "revela_trusted_device",
-            trusted_device_token,
-            max_age=TRUSTED_DEVICE_DAYS * 24 * 60 * 60,
-            httponly=True,
-            secure=True,
-            samesite="None",
-            path="/api/",
-        )
-        return response, 200
+        ), 200
     except MfaFailure as exc:
         return _error_response(exc)
 
@@ -932,6 +1105,7 @@ def mfa_disable():
             raise MfaFailure("invalid_mfa_code", "Enter a valid authenticator or recovery code.", 401)
         if recovery_index is not None:
             user = _consume_recovery_code(user, recovery_index)
+        revoke_all_trusted_devices(user, "mfa_disabled")
         _save_user(user, {"mfa_enabled": False}, unset=[
             "mfa_secret_enc", "mfa_enabled_at", "mfa_recovery_code_hashes",
             "mfa_setup_secret_enc", "mfa_setup_expires_at", "mfa_setup_issued_at",

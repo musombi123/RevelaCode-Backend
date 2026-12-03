@@ -29,11 +29,11 @@ If email delivery is not configured or a message cannot be delivered, the login 
 1. A user enables two-step verification in Account & Security, confirms their password, scans the authenticator QR code (or enters the manual key), and verifies a current six-digit code.
 2. RevelaCode displays ten single-use recovery codes once. Save them securely and separately from the authenticator device.
 3. On a device that has not been trusted, the user signs in with their password and chooses either the email code or authenticator app. Recovery codes remain an emergency fallback.
-4. After successful verification, RevelaCode remembers that browser/app installation for **365 days by default**. The lifetime can be configured with `MFA_TRUSTED_DEVICE_DAYS` (1–365 days).
+4. After successful verification, RevelaCode offers an explicit **Trust this device** choice. Trust is never granted automatically. Trust is never granted automatically. A trusted browser/app installation is remembered for **90 days by default**. The lifetime can be configured with `MFA_TRUSTED_DEVICE_DAYS` (1–365 days), and is extended on each successful password login from that device.
 5. Subsequent password sign-ins on a trusted device do not prompt for another second factor until trust expires or is revoked. A different browser profile, cleared app data, reinstalled app, or new device has no trusted-device credential and must verify again.
-6. Users can review and revoke trusted devices from Account & Security. Revocation takes effect on the next sign-in from that device.
+6. Users can review, remove one device, or remove all devices from Account Center → Security → Trusted devices. Revocation takes effect on the next sign-in from that device.
 
-The trusted-device credential is a random opaque secret. The backend stores only its SHA-256 hash. Browser clients receive it in an HttpOnly, Secure cookie; native Android clients store it in the encrypted secure-session vault. User-Agent strings and device labels are informational only and never establish trust.
+The trusted-device credential is a cryptographically random opaque secret of at least 32 bytes. The backend stores only its SHA-256 hash in the dedicated MongoDB `trusted_devices` collection. Browser clients receive it in an HttpOnly, Secure cookie; native Android clients store it in the encrypted secure-session vault. User-Agent strings and device labels are informational only and never establish trust.
 
 ## Security controls
 
@@ -44,8 +44,18 @@ The trusted-device credential is a random opaque secret. The backend stores only
 - Recovery codes are stored as hashes and consumed atomically once each.
 - Authenticator secrets are encrypted at rest.
 - Trusted devices are capped at ten active devices per account.
+- Password reset, account ban/lock, and account deletion revoke all trusted-device credentials and increment the session token version. Disabling MFA also revokes every trusted device.
+- Login, MFA verification, and trusted-device endpoints are rate-limited.
 - Privileged accounts must enroll MFA before accessing protected APIs; trusted-device recognition avoids repeated challenges on an already verified device.
 - Protected API requests require a backend-issued JWT with a verified-MFA claim.
+
+## Database migration
+
+Before deploying this release, migrate existing embedded trusted-device hashes into the dedicated collection:
+
+    PYTHONPATH=. python migrations/20261203_trusted_devices.py
+
+The migration is idempotent and copies hashes only; it never reads or writes raw device tokens. Keep the old embedded array until the deployment has been verified. The app continues to support the legacy `/api/auth/mfa/devices` list/revoke routes while the Account Center uses `/api/auth/trusted-devices`.
 
 ## Recovery and operations
 

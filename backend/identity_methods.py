@@ -88,7 +88,7 @@ def _actor_user():
         return None, (jsonify(success=False, code="user_not_found", message="Account not found."), 404)
     state = str(user.get("status") or "active").strip().casefold()
     if user.get("is_active") is False or state in {
-        "inactive", "disabled", "suspended", "blocked", "banned", "deleted", "revoked"
+        "inactive", "disabled", "suspended", "blocked", "banned", "deleted", "revoked", "locked"
     }:
         return None, (jsonify(success=False, code="account_inactive", message="This account is not active."), 403)
     return user, None

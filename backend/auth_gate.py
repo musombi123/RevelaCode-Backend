@@ -446,7 +446,7 @@ def authenticated_user_me():
         return jsonify(success=False, code="username_assignment_failed", message="We could not prepare your account username. Please try again."), 503
 
     account_status = str(user.get("status") or "active").strip().casefold()
-    if user.get("is_active") is False or account_status in {"inactive", "disabled", "suspended", "blocked", "banned", "deleted", "revoked"}:
+    if user.get("is_active") is False or account_status in {"inactive", "disabled", "suspended", "blocked", "banned", "deleted", "revoked", "locked"}:
         return jsonify(success=False, authenticated=False, code="account_inactive", message="This account is not active."), 403
 
     raw_roles = user.get("roles")
@@ -1479,7 +1479,7 @@ def login():
     account_status = str(user.get("status") or "active").strip().casefold()
     if user.get("is_active") is False or account_status in {
         "inactive", "disabled", "suspended", "blocked", "banned",
-        "deleted", "revoked", "pending_invitation",
+        "deleted", "revoked", "pending_invitation", "locked",
     }:
         return jsonify(
             success=False,

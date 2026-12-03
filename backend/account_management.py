@@ -566,40 +566,33 @@ def reset_password():
     # Use the SAME hashing mechanism as AuthGate.
     # =====================================================
 
-    password_hash = (
-        generate_password_hash(
-            new_password
-        )
-    )
+    # Revoke remembered devices before committing the password change. If
+    # account-security storage is unavailable, fail closed and do not change it.
+    try:
+        from backend.trusted_device_store import revoke_all_trusted_devices
+        revoke_all_trusted_devices(user, "password_reset", users_collection=users_col)
+    except Exception:
+        logger.exception("Could not revoke trusted devices before password reset")
+        return jsonify(success=False, message="Account security is temporarily unavailable. Please retry the password reset."), 503
+
+    password_hash = generate_password_hash(new_password)
 
     if users_col is not None:
 
         users_col.update_one(
+            {"contact": contact},
             {
-                "contact": contact
-            },
-            {
-                "$set": {
-                    "password": password_hash
-                },
-
-                "$unset": {
-                    "password_reset_authorized_until":
-                        ""
-                },
+                "$set": {"password": password_hash},
+                "$inc": {"token_version": 1},
+                "$unset": {"password_reset_authorized_until": ""},
             },
         )
 
     else:
 
-        user["password"] = (
-            password_hash
-        )
-
-        user.pop(
-            "password_reset_authorized_until",
-            None,
-        )
+        user["password"] = password_hash
+        user["token_version"] = int(user.get("token_version") or 0) + 1
+        user.pop("password_reset_authorized_until", None)
 
         save_user_to_file(
             user
