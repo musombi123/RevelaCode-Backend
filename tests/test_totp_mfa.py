@@ -528,6 +528,7 @@ class TotpMfaIntegrationTests(unittest.TestCase):
         self.assertIn("HttpOnly", cookie)
         self.assertIn("Secure", cookie)
         self.assertIn("SameSite=None", cookie)
+        self.assertIn("Partitioned", cookie)
         self.assertIsNone(trust.get_json().get("trusted_device_token"))
 
         next_login = self.client.post(
