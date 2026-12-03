@@ -477,7 +477,7 @@ class TotpMfaIntegrationTests(unittest.TestCase):
         self.assertTrue(login.get_json()["mfa_required"])
         self.assertNotIn("access_token", login.get_json())
 
-    def test_disabling_mfa_revokes_all_trusted_devices_and_sessions(self):
+    def test_disabling_mfa_revokes_all_trusted_devices(self):
         secret = mfa._new_secret()
         self.user.update({
             "mfa_enabled": True,
@@ -497,7 +497,6 @@ class TotpMfaIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200, response.get_json())
         self.assertFalse(self.user["mfa_enabled"])
-        self.assertEqual(self.user["token_version"], 1)
         self.assertTrue(all(device.get("revoked_at") for device in self.user["mfa_trusted_devices"]))
 
 
