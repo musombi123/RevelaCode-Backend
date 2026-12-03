@@ -234,17 +234,29 @@ class TotpMfaIntegrationTests(unittest.TestCase):
         protected = self.client.get("/api/private-test", headers=admin_headers)
         self.assertEqual(protected.status_code, 200, protected.get_json())
 
+        admin_trust = self.client.post(
+            "/api/auth/trust-device",
+            base_url="https://localhost",
+            headers=admin_headers,
+            json={"client": "android"},
+        )
+        self.assertEqual(admin_trust.status_code, 201, admin_trust.get_json())
+        self.assertTrue(admin_trust.get_json()["trusted_device_token"])
         trusted_admin_login = self.client.post(
             "/api/login",
             base_url="https://localhost",
-            json={"contact": self.user["contact"], "password": "correct horse battery staple"},
+            json={
+                "contact": self.user["contact"],
+                "password": "correct horse battery staple",
+                "trusted_device_token": admin_trust.get_json()["trusted_device_token"],
+            },
         )
         self.assertEqual(trusted_admin_login.status_code, 200, trusted_admin_login.get_json())
         self.assertTrue(trusted_admin_login.get_json().get("trusted_device"))
         self.assertNotIn("mfa_required", trusted_admin_login.get_json())
 
 
-    def test_trusted_device_skips_mfa_until_revoked(self):
+    def test_trusted_device_requires_consent_skips_mfa_and_can_be_revoked(self):
         secret = mfa._new_secret()
         self.user.update({
             "mfa_enabled": True,
@@ -262,13 +274,28 @@ class TotpMfaIntegrationTests(unittest.TestCase):
             json={
                 "challenge_token": first_login.get_json()["challenge_token"],
                 "code": mfa._totp_at(secret),
+                "client": "android",
             },
         )
         self.assertEqual(verified.status_code, 200, verified.get_json())
-        self.assertIn("revela_trusted_device=", verified.headers.get("Set-Cookie", ""))
-        stored_devices = self.user["mfa_trusted_devices"]
-        self.assertEqual(len(stored_devices), 1)
-        self.assertTrue(stored_devices[0]["token_hash"])
+        self.assertFalse(verified.get_json().get("trusted_device_token"))
+        self.assertNotIn("Set-Cookie", verified.headers)
+        self.assertEqual(self.user.get("mfa_trusted_devices", []), [])
+
+        session_headers = {"Authorization": "Bearer " + verified.get_json()["access_token"]}
+        trust = self.client.post(
+            "/api/auth/trust-device",
+            headers=session_headers,
+            base_url="https://localhost",
+            json={"client": "android"},
+        )
+        self.assertEqual(trust.status_code, 201, trust.get_json())
+        token = trust.get_json()["trusted_device_token"]
+        self.assertTrue(token)
+        stored = self.user["mfa_trusted_devices"]
+        self.assertEqual(len(stored), 1)
+        self.assertEqual(stored[0]["token_hash"], mfa._trusted_device_hash(token))
+        self.assertNotEqual(stored[0]["token_hash"], token)
 
         trusted_login = self.client.post(
             "/api/login",
@@ -276,19 +303,24 @@ class TotpMfaIntegrationTests(unittest.TestCase):
             json={
                 "contact": self.user["contact"],
                 "password": "correct horse battery staple",
+                "trusted_device_token": token,
             },
         )
         self.assertEqual(trusted_login.status_code, 200, trusted_login.get_json())
         self.assertTrue(trusted_login.get_json()["trusted_device"])
         self.assertNotIn("challenge_token", trusted_login.get_json())
 
-        trusted_headers = {"Authorization": "Bearer " + trusted_login.get_json()["access_token"]}
-        devices = self.client.get("/api/auth/mfa/devices", headers=trusted_headers, base_url="https://localhost")
+        trusted_headers = {
+            "Authorization": "Bearer " + trusted_login.get_json()["access_token"],
+            "X-Revela-Trusted-Device": token,
+        }
+        devices = self.client.get("/api/auth/trusted-devices", headers=trusted_headers, base_url="https://localhost")
         self.assertEqual(devices.status_code, 200, devices.get_json())
+        self.assertTrue(devices.get_json()["devices"][0]["current_device"])
         device_id = devices.get_json()["devices"][0]["id"]
 
         revoked = self.client.delete(
-            f"/api/auth/mfa/devices/{device_id}",
+            f"/api/auth/trusted-devices/{device_id}",
             headers=trusted_headers,
             base_url="https://localhost",
         )
@@ -300,12 +332,12 @@ class TotpMfaIntegrationTests(unittest.TestCase):
             json={
                 "contact": self.user["contact"],
                 "password": "correct horse battery staple",
+                "trusted_device_token": token,
             },
         )
         self.assertEqual(after_revoke.status_code, 200, after_revoke.get_json())
         self.assertTrue(after_revoke.get_json()["mfa_required"])
         self.assertNotIn("access_token", after_revoke.get_json())
-
 
 
     @patch("backend.mfa_routes.send_verification_email")
@@ -346,15 +378,25 @@ class TotpMfaIntegrationTests(unittest.TestCase):
         self.assertEqual(verified.status_code, 200, verified.get_json())
         payload = verified.get_json()
         self.assertTrue(payload["mfa_verified"])
-        self.assertTrue(payload["trusted_device_token"])
+        self.assertFalse(payload.get("trusted_device_token"))
         self.assertNotIn("mfa_email_code_hash", self.user)
+
+        session_headers = {"Authorization": "Bearer " + payload["access_token"]}
+        trust = self.client.post(
+            "/api/auth/trust-device",
+            base_url="https://localhost",
+            headers=session_headers,
+            json={"client": "android"},
+        )
+        self.assertEqual(trust.status_code, 201, trust.get_json())
+        trusted_token = trust.get_json()["trusted_device_token"]
 
         second = self.client.post(
             "/api/login",
             json={
                 "contact": self.user["contact"],
                 "password": "correct horse battery staple",
-                "trusted_device_token": payload["trusted_device_token"],
+                "trusted_device_token": trusted_token,
             },
         )
         self.assertEqual(second.status_code, 200, second.get_json())
