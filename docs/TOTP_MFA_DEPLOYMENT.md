@@ -55,7 +55,7 @@ Before deploying this release, migrate existing embedded trusted-device hashes i
 
     PYTHONPATH=. python migrations/20261203_trusted_devices.py
 
-The migration is idempotent and copies hashes only; it never reads or writes raw device tokens. Keep the old embedded array until the deployment has been verified. The app continues to support the legacy `/api/auth/mfa/devices` list/revoke routes while the Account Center uses `/api/auth/trusted-devices`.
+The migration is idempotent and copies hashes only; it never reads or writes raw device tokens. The runtime continues accepting legacy embedded device records during rollout, so existing trust remains valid if the migration runs just after deployment. Keep the old embedded array until the deployment has been verified. The app continues to support the legacy `/api/auth/mfa/devices` list/revoke routes while the Account Center uses `/api/auth/trusted-devices`.
 
 ## Recovery and operations
 
