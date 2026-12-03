@@ -44,7 +44,7 @@ The trusted-device credential is a cryptographically random opaque secret of at 
 - Recovery codes are stored as hashes and consumed atomically once each.
 - Authenticator secrets are encrypted at rest.
 - Trusted devices are capped at ten active devices per account.
-- Password reset, MFA disable, account ban/lock, and account deletion revoke all trusted-device credentials and increment the session token version.
+- Password reset, account ban/lock, and account deletion revoke all trusted-device credentials and increment the session token version. Disabling MFA also revokes every trusted device.
 - Login, MFA verification, and trusted-device endpoints are rate-limited.
 - Privileged accounts must enroll MFA before accessing protected APIs; trusted-device recognition avoids repeated challenges on an already verified device.
 - Protected API requests require a backend-issued JWT with a verified-MFA claim.
