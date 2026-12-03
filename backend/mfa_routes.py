@@ -583,8 +583,14 @@ def revoke_trusted_device(device_id: str):
     try:
         user, _ = _current_user()
         now_dt = datetime.now(timezone.utc)
+        presented_token = _current_trusted_token()
+        current_hash = _trusted_device_hash(presented_token) if presented_token else ""
         collection = _trusted_devices_collection()
+        was_current = False
         if collection is not None:
+            existing = collection.find_one({"user_id": _user_id(user), "id": str(device_id)})
+            if existing and current_hash:
+                was_current = hmac.compare_digest(str(existing.get("token_hash") or ""), current_hash)
             result = collection.update_one(
                 {"user_id": _user_id(user), "id": str(device_id), "revoked_at": None},
                 {"$set": {"revoked_at": now_dt, "token_hash": ""}},
@@ -598,6 +604,8 @@ def revoke_trusted_device(device_id: str):
             updated = []
             for item in devices:
                 if isinstance(item, dict) and hmac.compare_digest(str(item.get("id") or ""), str(device_id)):
+                    if current_hash:
+                        was_current = hmac.compare_digest(str(item.get("token_hash") or ""), current_hash)
                     item = {**item, "revoked_at": now_dt.isoformat(), "token_hash": ""}
                     found = True
                 updated.append(item)
@@ -607,7 +615,10 @@ def revoke_trusted_device(device_id: str):
             raise MfaFailure("device_not_found", "Trusted device not found.", 404)
         import logging
         logging.getLogger(__name__).info("trusted_device_revoked user_id=%s device_id=%s", _user_id(user), device_id)
-        return jsonify(success=True, message="Trusted device revoked."), 200
+        response = jsonify(success=True, message="Trusted device revoked.")
+        if was_current and request.cookies.get("revela_trusted_device"):
+            response.delete_cookie("revela_trusted_device", path="/api/", secure=True, httponly=True, samesite="None")
+        return response, 200
     except MfaFailure as exc:
         return _error_response(exc)
 
@@ -617,7 +628,10 @@ def revoke_all_trusted_devices_endpoint():
     try:
         user, _ = _current_user()
         revoke_all_trusted_devices(user, "user_requested")
-        return jsonify(success=True, message="All trusted devices revoked."), 200
+        response = jsonify(success=True, message="All trusted devices revoked.")
+        if request.cookies.get("revela_trusted_device"):
+            response.delete_cookie("revela_trusted_device", path="/api/", secure=True, httponly=True, samesite="None")
+        return response, 200
     except MfaFailure as exc:
         return _error_response(exc)
 
