@@ -105,6 +105,8 @@ def _route_limit(path: str, method: str) -> int:
     normalized = path.casefold()
     if normalized in {"/api/login", "/api/auth/login", "/api/auth/mfa/login-verify"}:
         return 12
+    if normalized in {"/api/auth/trust-device", "/api/auth/trusted-devices"} or normalized.startswith("/api/auth/trusted-devices/"):
+        return 12
     if normalized.startswith("/api/jumuiya/sync/"):
         return 60
     if normalized.startswith("/api/jumuiya/revelaai/"):
