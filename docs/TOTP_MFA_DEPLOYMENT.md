@@ -29,7 +29,7 @@ If email delivery is not configured or a message cannot be delivered, the login 
 1. A user enables two-step verification in Account & Security, confirms their password, scans the authenticator QR code (or enters the manual key), and verifies a current six-digit code.
 2. RevelaCode displays ten single-use recovery codes once. Save them securely and separately from the authenticator device.
 3. On a device that has not been trusted, the user signs in with their password and chooses either the email code or authenticator app. Recovery codes remain an emergency fallback.
-4. After successful verification, RevelaCode offers an explicit **Trust this device** choice after successful verification. Trust is never granted automatically. A trusted browser/app installation is remembered for **90 days by default**. The lifetime can be configured with `MFA_TRUSTED_DEVICE_DAYS` (1–365 days), and is extended on each successful password login from that device.
+4. After successful verification, RevelaCode offers an explicit **Trust this device** choice. Trust is never granted automatically. Trust is never granted automatically. A trusted browser/app installation is remembered for **90 days by default**. The lifetime can be configured with `MFA_TRUSTED_DEVICE_DAYS` (1–365 days), and is extended on each successful password login from that device.
 5. Subsequent password sign-ins on a trusted device do not prompt for another second factor until trust expires or is revoked. A different browser profile, cleared app data, reinstalled app, or new device has no trusted-device credential and must verify again.
 6. Users can review, remove one device, or remove all devices from Account Center → Security → Trusted devices. Revocation takes effect on the next sign-in from that device.
 
@@ -49,7 +49,15 @@ The trusted-device credential is a cryptographically random opaque secret of at 
 - Privileged accounts must enroll MFA before accessing protected APIs; trusted-device recognition avoids repeated challenges on an already verified device.
 - Protected API requests require a backend-issued JWT with a verified-MFA claim.
 
-## Database migration\n\nBefore deploying this release, migrate existing embedded trusted-device hashes into the dedicated collection:\n\n    PYTHONPATH=. python migrations/20261203_trusted_devices.py\n\nThe migration is idempotent and copies hashes only; it never reads or writes raw device tokens. Keep the old embedded array until the deployment has been verified. The app continues to support the legacy `/api/auth/mfa/devices` list/revoke routes while the Account Center uses `/api/auth/trusted-devices`.\n\n## Recovery and operations
+## Database migration
+
+Before deploying this release, migrate existing embedded trusted-device hashes into the dedicated collection:
+
+    PYTHONPATH=. python migrations/20261203_trusted_devices.py
+
+The migration is idempotent and copies hashes only; it never reads or writes raw device tokens. Keep the old embedded array until the deployment has been verified. The app continues to support the legacy `/api/auth/mfa/devices` list/revoke routes while the Account Center uses `/api/auth/trusted-devices`.
+
+## Recovery and operations
 
 - Disabling MFA and rotating recovery codes require the current password and a valid authenticator or recovery code.
 - A privileged account that has lost both its authenticator and all recovery codes needs a controlled administrator-assisted recovery process. Do not reset MFA solely because someone can access the account's email.
