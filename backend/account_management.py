@@ -575,35 +575,30 @@ def reset_password():
     if users_col is not None:
 
         users_col.update_one(
+            {"contact": contact},
             {
-                "contact": contact
-            },
-            {
-                "$set": {
-                    "password": password_hash
-                },
-
-                "$unset": {
-                    "password_reset_authorized_until":
-                        ""
-                },
+                "$set": {"password": password_hash},
+                "$inc": {"token_version": 1},
+                "$unset": {"password_reset_authorized_until": ""},
             },
         )
 
     else:
 
-        user["password"] = (
-            password_hash
-        )
-
-        user.pop(
-            "password_reset_authorized_until",
-            None,
-        )
+        user["password"] = password_hash
+        user["token_version"] = int(user.get("token_version") or 0) + 1
+        user.pop("password_reset_authorized_until", None)
 
         save_user_to_file(
             user
         )
+
+    try:
+        from backend.mfa_routes import revoke_all_trusted_devices
+        revoke_all_trusted_devices(user, "password_reset")
+    except Exception:
+        logger.exception("Could not revoke trusted devices after password reset")
+        return jsonify(success=False, message="Password changed, but account security could not be updated. Contact support before signing in."), 503
 
     return jsonify(
         success=True,
