@@ -646,8 +646,11 @@ def update_user_status(user_id):
         }
         audit_action = "user_account_unbanned"
 
-    users.update_one(query, {"$set": updates})
+    users.update_one(query, {"$set": updates, "$inc": {"token_version": 1}})
     updated = users.find_one(query)
+    if action == "ban":
+        from backend.mfa_routes import revoke_all_trusted_devices
+        revoke_all_trusted_devices(target, "account_banned")
     _log_admin_operation(db, action=audit_action, resource=target_id, metadata={"role": target_role, "status": updates["status"]})
     return jsonify(success=True, message=("Account banned and sign-in disabled." if action == "ban" else "Account reactivated."), user=_safe_user(updated)), 200
 
@@ -683,7 +686,7 @@ def delete_user_account(user_id):
         return jsonify(success=False, message="Only the top-level RevelaCode administrator can delete another platform administrator's account."), 403
 
     now = _utc_now()
-    users.update_one(query, {"$set": {
+    users.update_one(query, {"$inc": {"token_version": 1}, "$set": {
         "status": "deleted",
         "is_active": False,
         "deleted_at": now,
@@ -693,6 +696,8 @@ def delete_user_account(user_id):
         "password": generate_password_hash(secrets.token_urlsafe(48)),
     }})
     updated = users.find_one(query)
+    from backend.mfa_routes import revoke_all_trusted_devices
+    revoke_all_trusted_devices(target, "account_deleted")
     _log_admin_operation(
         db,
         action="user_account_soft_deleted",
