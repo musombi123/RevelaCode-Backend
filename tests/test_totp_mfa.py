@@ -454,10 +454,6 @@ class TotpMfaIntegrationTests(unittest.TestCase):
 
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_expired_trusted_device_falls_back_to_two_factor(self):
         secret = mfa._new_secret()
         self.user.update({
@@ -465,7 +461,8 @@ if __name__ == "__main__":
             "mfa_secret_enc": mfa._encrypt_secret(secret),
             "mfa_recovery_code_hashes": [],
         })
-        token, _ = mfa.issue_trusted_device(self.user)
+        with self.app.test_request_context("/api/auth/trust-device", method="POST", json={"client": "android"}):
+            token, _ = mfa.issue_trusted_device(self.user)
         self.user["mfa_trusted_devices"][0]["expires_at"] = "2000-01-01T00:00:00+00:00"
 
         login = self.client.post(
@@ -487,7 +484,8 @@ if __name__ == "__main__":
             "mfa_secret_enc": mfa._encrypt_secret(secret),
             "mfa_recovery_code_hashes": [],
         })
-        mfa.issue_trusted_device(self.user)
+        with self.app.test_request_context("/api/auth/trust-device", method="POST", json={"client": "android"}):
+            mfa.issue_trusted_device(self.user)
         session = auth.create_access_token(self.user, mfa_verified=True)
         response = self.client.post(
             "/api/auth/mfa/disable",
@@ -502,3 +500,6 @@ if __name__ == "__main__":
         self.assertEqual(self.user["token_version"], 1)
         self.assertTrue(all(device.get("revoked_at") for device in self.user["mfa_trusted_devices"]))
 
+
+if __name__ == "__main__":
+    unittest.main()
