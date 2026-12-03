@@ -1623,6 +1623,161 @@ def ask_study_ai():
         )
 
 
+
+# =========================================================
+# REFERENTIAL PRIVATE RESEARCH CHAINS
+# =========================================================
+
+def _referential_collection():
+    """Return the per-user research collection with its ownership index."""
+    collection = get_db()["referential_chains"]
+    collection.create_index(
+        [("user_id", 1), ("chain_id", 1)],
+        unique=True,
+        name="uq_referential_chain_owner_id",
+    )
+    collection.create_index(
+        [("user_id", 1), ("updated_at", -1)],
+        name="idx_referential_chain_owner_updated",
+    )
+    return collection
+
+
+def _normalise_referential_chain(data: Dict[str, Any]) -> Dict[str, Any]:
+    """Whitelist and bound user-authored research chain fields."""
+    chain_id = _clean_string(data.get("id") or data.get("chain_id"))
+    title = _clean_string(data.get("title"))[:160]
+    passages = data.get("passages")
+
+    if not re.fullmatch(r"[A-Za-z0-9._:-]{1,160}", chain_id):
+        raise ValueError("A valid chain id is required.")
+    if not title:
+        raise ValueError("A chain title is required.")
+    if not isinstance(passages, list) or not passages or len(passages) > 100:
+        raise ValueError("A chain must contain between 1 and 100 passages.")
+
+    clean_passages = []
+    for item in passages:
+        if not isinstance(item, dict):
+            raise ValueError("Each passage must be an object.")
+        reference = _clean_string(item.get("reference"))[:160]
+        if not reference:
+            raise ValueError("Every passage requires a reference.")
+        clean_passages.append({
+            "id": _clean_string(item.get("id"))[:160],
+            "reference": reference,
+            "relation": _clean_string(item.get("relation"))[:80],
+            "subtitle": _clean_string(item.get("subtitle"))[:600],
+            "text": _clean_string(item.get("text"))[:12000],
+        })
+
+    now = datetime.now(timezone.utc).isoformat()
+    created_at = _clean_string(data.get("createdAt") or data.get("created_at"))[:64] or now
+    updated_at = _clean_string(data.get("updatedAt") or data.get("updated_at"))[:64] or now
+    payload = {
+        "chain_id": chain_id,
+        "title": title,
+        "passages": clean_passages,
+        "created_at": created_at,
+        "updated_at": updated_at,
+    }
+    if len(json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8")) > 256 * 1024:
+        raise ValueError("A research chain cannot exceed 256 KB.")
+    return payload
+
+
+@study_bp.route(
+    "/referential/chains",
+    methods=["GET"],
+)
+@require_authenticated
+def get_referential_chains():
+    """Return only the authenticated user's private research chains."""
+    try:
+        user_id = str(current_user_id())
+        documents = list(
+            _referential_collection()
+            .find({"user_id": user_id}, {"_id": 0})
+            .sort("updated_at", -1)
+            .limit(100)
+        )
+        chains = []
+        for document in documents:
+            chains.append({
+                "id": document.get("chain_id"),
+                "title": document.get("title"),
+                "passages": document.get("passages", []),
+                "createdAt": document.get("created_at"),
+                "updatedAt": document.get("updated_at"),
+                "syncStatus": "synced",
+            })
+        return jsonify({"success": True, "chains": chains, "count": len(chains)}), 200
+    except Exception as exc:
+        return _error_response("Failed to load private Referential research.", 500, error=exc)
+
+
+@study_bp.route(
+    "/referential/chains",
+    methods=["POST"],
+)
+@require_authenticated
+def save_referential_chain():
+    """Upsert one private chain for the authenticated user."""
+    try:
+        user_id = str(current_user_id())
+        payload = _normalise_referential_chain(_json_body())
+        collection = _referential_collection()
+        now = datetime.now(timezone.utc).isoformat()
+        collection.update_one(
+            {"user_id": user_id, "chain_id": payload["chain_id"]},
+            {
+                "$set": {
+                    **payload,
+                    "received_at": now,
+                },
+                "$setOnInsert": {
+                    "user_id": user_id,
+                },
+            },
+            upsert=True,
+        )
+        return jsonify({
+            "success": True,
+            "chain": {
+                "id": payload["chain_id"],
+                "title": payload["title"],
+                "passages": payload["passages"],
+                "createdAt": payload["created_at"],
+                "updatedAt": payload["updated_at"],
+                "syncStatus": "synced",
+            },
+        }), 200
+    except ValueError as exc:
+        return _error_response(str(exc), 400)
+    except Exception as exc:
+        return _error_response("Failed to synchronize the Referential research chain.", 500, error=exc)
+
+
+@study_bp.route(
+    "/referential/chains/<chain_id>",
+    methods=["DELETE"],
+)
+@require_authenticated
+def delete_referential_chain(chain_id):
+    """Delete only a chain owned by the authenticated user."""
+    chain_id = _clean_string(chain_id)
+    if not re.fullmatch(r"[A-Za-z0-9._:-]{1,160}", chain_id):
+        return _error_response("A valid chain id is required.", 400)
+    try:
+        result = _referential_collection().delete_one({
+            "user_id": str(current_user_id()),
+            "chain_id": chain_id,
+        })
+        return jsonify({"success": True, "deleted": result.deleted_count == 1}), 200
+    except Exception as exc:
+        return _error_response("Failed to delete the Referential research chain.", 500, error=exc)
+
+
 # =========================================================
 # ROOTWORD SEARCH
 # =========================================================
