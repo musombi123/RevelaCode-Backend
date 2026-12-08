@@ -1,4 +1,4 @@
-from backend.jumuiya.elimu.automation import worker
+from backend.jumuiya.elimu.automation import services, worker
 
 
 class FakeCollection:
@@ -30,6 +30,7 @@ def test_unimplemented_registered_action_is_held_for_review(monkeypatch):
         },
     )
     captured = {}
+    monkeypatch.setattr(services, "write_log", lambda *args, **kwargs: {})
     monkeypatch.setattr(
         worker.jobs,
         "mark_needs_review",
