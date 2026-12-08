@@ -8,14 +8,16 @@ from __future__ import annotations
 import logging
 import os
 import time
+from hashlib import sha256
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from bson import ObjectId
+from pymongo.errors import DuplicateKeyError
 
 from backend.jumuiya.core.database import collection
 from backend.jumuiya.elimu.permissions import authorize
-from backend.jumuiya.notifications.services import notify
+from backend.jumuiya.notifications.models import notification_document
 
 from . import jobs
 from .constants import JOB_PENDING, JOB_RETRYING, JOB_RUNNING, JOB_FAILED
@@ -23,6 +25,7 @@ from .services import LOGS, RULES, write_log
 
 logger = logging.getLogger("revelacode.elimu.automation.worker")
 MEMBERS = "jumuiya_elimu_school_members"
+NOTIFICATIONS = "jumuiya_notifications"
 
 # Deliberately narrow until each action has a real domain-service implementation.
 EXECUTABLE_ACTIONS = frozenset({"create_alert"})
@@ -70,6 +73,42 @@ def _alert_recipients(school_id: str, payload: dict) -> list[str]:
     ))
 
 
+def _persist_alert_notification(user_id: str, job: dict, title: str, message: str, severity: str) -> bool:
+    """Persist one alert exactly once per job and recipient."""
+    school_id = str(job.get("school_id") or "")
+    job_id = str(job.get("_id") or "")
+    stable_key = sha256(f"{school_id}:{job_id}:{user_id}".encode("utf-8")).hexdigest()
+    notification_id = ObjectId(stable_key[:24])
+    document = notification_document(user_id, {
+        "title": title,
+        "message": message,
+        "type": "action_needed" if severity == "critical" else severity,
+        "data": {
+            "school_id": school_id,
+            "source": "elimu_automation",
+            "job_id": job_id,
+            "severity": severity,
+            "idempotency_key": stable_key,
+        },
+    })
+    document["_id"] = notification_id
+    try:
+        result = collection(NOTIFICATIONS).update_one(
+            {"_id": notification_id},
+            {"$setOnInsert": document},
+            upsert=True,
+        )
+        return bool(getattr(result, "upserted_id", None) or getattr(result, "matched_count", 0))
+    except DuplicateKeyError:
+        existing = collection(NOTIFICATIONS).find_one({
+            "_id": notification_id,
+            "user_id": str(user_id),
+        })
+        if existing:
+            return True
+        raise
+
+
 def _execute_create_alert(job: dict, payload: dict) -> dict:
     school_id = str(job.get("school_id") or "").strip()
     title = str(payload.get("title") or "").strip()[:160]
@@ -88,18 +127,7 @@ def _execute_create_alert(job: dict, payload: dict) -> dict:
 
     delivered = []
     for recipient_id in recipient_ids:
-        record = notify(recipient_id, {
-            "title": title,
-            "message": message,
-            "type": "action_needed" if severity == "critical" else severity,
-            "data": {
-                "school_id": school_id,
-                "source": "elimu_automation",
-                "job_id": str(job.get("_id")),
-                "severity": severity,
-            },
-        })
-        if record:
+        if _persist_alert_notification(recipient_id, job, title, message, severity):
             delivered.append(recipient_id)
 
     if not delivered:
