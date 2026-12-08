@@ -785,6 +785,38 @@ def cancel_job(
 # RECOVERY
 # ============================================================
 
+def recover_all_stale_jobs(
+    lock_timeout_seconds: int = DEFAULT_LOCK_SECONDS,
+) -> dict:
+    """Recover expired worker leases across all school tenants in one bounded write."""
+    timestamp = now()
+    cutoff = timestamp - timedelta(seconds=max(1, int(lock_timeout_seconds)))
+    result = collection(JOBS).update_many(
+        {
+            "status": JOB_RUNNING,
+            "$or": [
+                {"locked_until": {"$lte": timestamp}},
+                {"locked_until": {"$exists": False}, "started_at": {"$lte": cutoff}},
+                {"locked_until": None, "started_at": {"$lte": cutoff}},
+            ],
+        },
+        {
+            "$set": {
+                "status": JOB_RETRYING,
+                "next_retry_at": timestamp,
+                "updated_at": timestamp,
+                "error": "Automation worker lease expired.",
+                "locked_until": None,
+            },
+            "$unset": {"_worker_token": ""},
+        },
+    )
+    return {
+        "recovered": int(result.modified_count),
+        "recovered_at": timestamp.isoformat(),
+    }
+
+
 def recover_stale_jobs(
     school_id: str | Any,
     lock_timeout_seconds: int = DEFAULT_LOCK_SECONDS,
@@ -808,16 +840,9 @@ def recover_stale_jobs(
         "school_id": str(school_id),
         "status": JOB_RUNNING,
         "$or": [
-            {
-                "locked_until": {
-                    "$lte": timestamp,
-                }
-            },
-            {
-                "started_at": {
-                    "$lte": cutoff,
-                }
-            },
+            {"locked_until": {"$lte": timestamp}},
+            {"locked_until": {"$exists": False}, "started_at": {"$lte": cutoff}},
+            {"locked_until": None, "started_at": {"$lte": cutoff}},
         ],
     }
 
@@ -830,7 +855,8 @@ def recover_stale_jobs(
                 "updated_at": timestamp,
                 "error": "Automation worker lock expired.",
                 "locked_until": None,
-            }
+            },
+            "$unset": {"_worker_token": ""},
         },
     )
 

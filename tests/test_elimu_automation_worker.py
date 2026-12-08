@@ -1,4 +1,6 @@
-from backend.jumuiya.elimu.automation import services, worker
+from types import SimpleNamespace
+
+from backend.jumuiya.elimu.automation import jobs, services, worker
 
 
 class FakeCollection:
@@ -64,24 +66,20 @@ def test_unimplemented_registered_action_is_held_for_review(monkeypatch):
 
 
 def test_create_alert_persists_only_to_active_school_members(monkeypatch):
-    seen = []
+    persisted = []
 
     class ActiveMemberCollection:
-        def __init__(self, name):
-            self.name = name
-
         def find_one(self, query):
-            if self.name == "jumuiya_notifications":
-                return None
             assert query["school_id"] == "school-1"
             assert query["status"] == "active"
             return {"user_id": query["user_id"], "school_id": "school-1"}
 
-    monkeypatch.setattr(worker, "collection", lambda name: ActiveMemberCollection(name))
+    monkeypatch.setattr(worker, "collection", lambda _name: ActiveMemberCollection())
     monkeypatch.setattr(
         worker,
-        "notify",
-        lambda user_id, data: seen.append((user_id, data)) or {"id": "notice-1"},
+        "_persist_alert_once",
+        lambda user_id, school_id, job_id, title, message, severity:
+            persisted.append((user_id, school_id, job_id, title, message, severity)) or True,
     )
 
     result = worker._execute_create_alert(
@@ -98,8 +96,8 @@ def test_create_alert_persists_only_to_active_school_members(monkeypatch):
 
     assert result["status"] == "succeeded"
     assert result["recipient_count"] == 2
-    assert [item[0] for item in seen] == ["user-1", "user-2"]
-    assert all(item[1]["data"]["school_id"] == "school-1" for item in seen)
+    assert [item[0] for item in persisted] == ["user-1", "user-2"]
+    assert all(item[1:3] == ("school-1", "job-1") for item in persisted)
 
 
 def test_create_alert_rejects_non_member_recipient(monkeypatch):
@@ -110,8 +108,8 @@ def test_create_alert_rejects_non_member_recipient(monkeypatch):
     monkeypatch.setattr(worker, "collection", lambda _name: MissingMemberCollection())
     monkeypatch.setattr(
         worker,
-        "notify",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("must not notify")),
+        "_persist_alert_once",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("must not persist")),
     )
 
     try:
@@ -129,3 +127,38 @@ def test_create_alert_rejects_non_member_recipient(monkeypatch):
         assert "not an active member" in str(error)
     else:
         raise AssertionError("Expected non-member recipient to be rejected")
+
+
+def test_alert_notification_id_is_stable_for_job_and_recipient(monkeypatch):
+    calls = []
+
+    class NotificationCollection:
+        def update_one(self, query, update, upsert=False):
+            calls.append((query, update, upsert))
+            return SimpleNamespace(upserted_id=query["_id"], matched_count=0)
+
+    monkeypatch.setattr(worker, "collection", lambda _name: NotificationCollection())
+    assert worker._persist_alert_once("user-1", "school-1", "job-1", "Title", "Message", "info")
+    assert worker._persist_alert_once("user-1", "school-1", "job-1", "Title", "Message", "info")
+
+    assert calls[0][0]["_id"] == calls[1][0]["_id"]
+    assert calls[0][2] is True
+    assert calls[0][1]["$setOnInsert"]["data"]["automation_job_id"] == "job-1"
+
+
+def test_recover_all_stale_jobs_clears_worker_token(monkeypatch):
+    captured = {}
+
+    class JobsCollection:
+        def update_many(self, query, update):
+            captured["query"] = query
+            captured["update"] = update
+            return SimpleNamespace(modified_count=2)
+
+    monkeypatch.setattr(jobs, "collection", lambda _name: JobsCollection())
+    result = jobs.recover_all_stale_jobs()
+
+    assert result["recovered"] == 2
+    assert captured["query"]["status"] == jobs.JOB_RUNNING
+    assert captured["update"]["$set"]["status"] == jobs.JOB_RETRYING
+    assert "_worker_token" in captured["update"]["$unset"]
