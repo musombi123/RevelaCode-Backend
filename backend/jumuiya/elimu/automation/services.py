@@ -1146,6 +1146,13 @@ def automation_status(
         }
     )
 
+    needs_review = collection(jobs.JOBS).count_documents(
+        {
+            "school_id": school_id,
+            "status": jobs.JOB_NEEDS_REVIEW,
+        }
+    )
+
     return {
         "school_id": school_id,
         "rules": {
@@ -1160,12 +1167,11 @@ def automation_status(
             "retrying": retrying,
             "failed": failed,
             "succeeded": succeeded,
+            "needs_review": needs_review,
         },
-        # A non-negative running count is guaranteed by MongoDB and
-        # is not a health signal. Failed or waiting-retry jobs indicate
-        # that the automation queue needs operator attention.
-        "healthy": failed == 0 and retrying == 0,
-        "degraded": failed > 0 or retrying > 0,
+        # Review, failed, and waiting-retry jobs require operator attention.
+        "healthy": failed == 0 and retrying == 0 and needs_review == 0,
+        "degraded": failed > 0 or retrying > 0 or needs_review > 0,
         "generated_at": now().isoformat(),
     }
 
