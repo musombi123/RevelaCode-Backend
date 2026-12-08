@@ -7,6 +7,13 @@ class Cursor:
     def __init__(self, rows):
         self.rows = rows
 
+    def sort(self, *_args):
+        return self
+
+    def skip(self, amount):
+        self.rows = self.rows[amount:]
+        return self
+
     def limit(self, amount):
         return self.rows[:amount]
 
@@ -18,6 +25,15 @@ class FakeCollection:
 
     def find(self, query):
         return Cursor(self.state.get(self.name, []))
+
+    def count_documents(self, _query):
+        return len(self.state.get(self.name, []))
+
+    def find_one(self, _query):
+        return self.state.get("monitor_state")
+
+    def update_one(self, _query, update, upsert=False):
+        self.state["monitor_state"] = {"_id": "daily_fee_monitor", **update.get("$set", {})}
 
     def insert_one(self, record):
         if record["_id"] in self.state["reminder_ids"]:
@@ -48,6 +64,7 @@ def setup_monitor(monkeypatch):
         }],
         "reminder_ids": set(),
         "inserted": [],
+        "monitor_state": None,
     }
     monkeypatch.setattr(
         fee_monitoring,
