@@ -179,8 +179,8 @@ def trigger_matches(
         or context.get("schedule")
     )
 
-    # Scheduled/manual execution without an explicit context
-    # can still generate jobs for schedule-compatible rules.
+    # Scheduled/manual execution must provide an explicit trigger,
+    # event, or schedule before it can generate a job.
     if not context_trigger:
         # Never fan out an empty request to every enabled rule.
         # Callers must identify a trigger or schedule explicitly.
