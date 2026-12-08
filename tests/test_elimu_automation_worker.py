@@ -66,12 +66,17 @@ def test_create_alert_persists_only_to_active_school_members(monkeypatch):
     seen = []
 
     class ActiveMemberCollection:
+        def __init__(self, name):
+            self.name = name
+
         def find_one(self, query):
+            if self.name == "jumuiya_notifications":
+                return None
             assert query["school_id"] == "school-1"
             assert query["status"] == "active"
             return {"user_id": query["user_id"], "school_id": "school-1"}
 
-    monkeypatch.setattr(worker, "collection", lambda _name: ActiveMemberCollection())
+    monkeypatch.setattr(worker, "collection", lambda name: ActiveMemberCollection(name))
     monkeypatch.setattr(
         worker,
         "notify",
@@ -87,6 +92,7 @@ def test_create_alert_persists_only_to_active_school_members(monkeypatch):
             "severity": "warning",
             "recipients": ["user-1", "user-2"],
         },
+        "job-1",
     )
 
     assert result["status"] == "succeeded"
@@ -116,6 +122,7 @@ def test_create_alert_rejects_non_member_recipient(monkeypatch):
                 "message": "Restricted",
                 "recipients": ["outsider"],
             },
+            "job-2",
         )
     except PermissionError as error:
         assert "not an active member" in str(error)
