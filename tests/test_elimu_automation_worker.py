@@ -13,7 +13,7 @@ def test_unimplemented_action_fails_closed():
         "action": "send_reminder",
         "payload": {},
     }
-    rule = {"_id": "rule-1", "school_id": "school-1", "enabled": True, "created_by": "owner-1"}
+    rule = {"_id": "rule-1", "school_id": "school-1", "enabled": True, "created_by": "owner-1", "action": "send_reminder"}
 
     with patch.object(worker, "_rule_for_job", return_value=rule), \
          patch.object(worker, "authorize") as authorize:
@@ -54,3 +54,26 @@ def test_create_alert_rejects_empty_message():
 def test_create_alert_rejects_unapproved_recipient_role():
     with pytest.raises(ValueError, match="unsupported role"):
         worker._alert_recipients("school-1", {"recipient_roles": ["teacher"]})
+
+
+
+def test_job_cannot_change_action_after_rule_creation():
+    job = {
+        "_id": "job-4",
+        "school_id": "school-1",
+        "rule_id": "rule-4",
+        "action": "create_alert",
+        "payload": {},
+    }
+    rule = {
+        "_id": "rule-4",
+        "school_id": "school-1",
+        "enabled": True,
+        "created_by": "owner-1",
+        "action": "send_reminder",
+    }
+
+    with patch.object(worker, "_rule_for_job", return_value=rule), \\
+         patch.object(worker, "authorize"):
+        with pytest.raises(ValueError, match="does not match its source rule"):
+            worker._execute_claimed_job(job)
