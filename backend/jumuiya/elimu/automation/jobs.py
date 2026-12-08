@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from uuid import uuid4
 
 from bson import ObjectId
 
@@ -24,12 +25,8 @@ from .constants import (
 
 
 # ============================================================
-# COLLECTIONS
+# JOB STATUS GROUPS
 # ============================================================
-
-JOBS = "jumuiya_elimu_automation_jobs"
-
-
 
 ACTIVE_STATUSES = {
     JOB_PENDING,
@@ -42,11 +39,6 @@ TERMINAL_STATUSES = {
     JOB_FAILED,
     JOB_CANCELLED,
 }
-
-DEFAULT_MAX_ATTEMPTS = 3
-DEFAULT_RETRY_DELAY_SECONDS = 60
-DEFAULT_LOCK_SECONDS = 300
-
 
 # ============================================================
 # TIME / SERIALIZATION HELPERS
@@ -170,7 +162,9 @@ def trigger_matches(
             "trigger": "sync.failed"
         }
 
-    Rules without a trigger are ignored.
+    Rules without a trigger are ignored. Contexts without an explicit
+    trigger/event/schedule never match; this prevents an empty request
+    from queueing every enabled rule in a school.
     """
     context = context or {}
 
@@ -185,10 +179,12 @@ def trigger_matches(
         or context.get("schedule")
     )
 
-    # Scheduled/manual execution without an explicit context
-    # can still generate jobs for schedule-compatible rules.
+    # Scheduled/manual execution must provide an explicit trigger,
+    # event, or schedule before it can generate a job.
     if not context_trigger:
-        return True
+        # Never fan out an empty request to every enabled rule.
+        # Callers must identify a trigger or schedule explicitly.
+        return False
 
     if rule_trigger == context_trigger:
         return True
@@ -245,6 +241,7 @@ def build_idempotency_key(
         context.get("event_id")
         or context.get("idempotency_key")
         or context.get("source_event_id")
+        or context.get("request_id")
     )
 
     if event_id:
@@ -264,7 +261,10 @@ def build_idempotency_key(
         or "manual"
     )
 
-    return f"{school}:{rule_id}:{trigger}"
+    # Without a stable source event ID, treating every invocation of
+    # the same trigger as identical would permanently suppress later
+    # legitimate runs. Generate a unique invocation key instead.
+    return f"{school}:{rule_id}:{trigger}:invocation:{uuid4().hex}"
 
 
 def find_existing_job(
@@ -334,7 +334,7 @@ def create_job(
         "trigger": rule.get("trigger"),
         "action": rule.get("action"),
         "payload": context,
-        "status": STATUS_PENDING,
+        "status": JOB_PENDING,
         "attempt": 0,
         "max_attempts": int(
             rule.get(
@@ -522,32 +522,32 @@ def claim_job(
     query = {
         "school_id": str(school_id),
         "_id": _oid(job_id),
-        "status": {
-            "$in": [
-                STATUS_PENDING,
-                STATUS_RETRYING,
-            ]
-        },
-        "$or": [
+        "$and": [
             {
-                "locked_until": None,
+                "$or": [
+                    {
+                        "status": JOB_PENDING,
+                        "scheduled_at": {"$lte": timestamp},
+                    },
+                    {
+                        "status": JOB_RETRYING,
+                        "next_retry_at": {"$lte": timestamp},
+                    },
+                ]
             },
             {
-                "locked_until": {
-                    "$lte": timestamp,
-                }
-            },
-            {
-                "locked_until": {
-                    "$exists": False,
-                }
+                "$or": [
+                    {"locked_until": None},
+                    {"locked_until": {"$lte": timestamp}},
+                    {"locked_until": {"$exists": False}},
+                ]
             },
         ],
     }
 
     update = {
         "$set": {
-            "status": STATUS_RUNNING,
+            "status": JOB_RUNNING,
             "started_at": timestamp,
             "locked_until": locked_until,
             "updated_at": timestamp,
@@ -584,11 +584,11 @@ def complete_job(
         {
             "school_id": str(school_id),
             "_id": _oid(job_id),
-            "status": STATUS_RUNNING,
+            "status": JOB_RUNNING,
         },
         {
             "$set": {
-                "status": STATUS_SUCCEEDED,
+                "status": JOB_SUCCEEDED,
                 "completed_at": timestamp,
                 "updated_at": timestamp,
                 "result": result,
@@ -655,7 +655,7 @@ def fail_job(
 
         update = {
             "$set": {
-                "status": STATUS_RETRYING,
+                "status": JOB_RETRYING,
                 "next_retry_at": next_retry_at,
                 "updated_at": timestamp,
                 "error": str(error),
@@ -666,7 +666,7 @@ def fail_job(
     else:
         update = {
             "$set": {
-                "status": STATUS_FAILED,
+                "status": JOB_FAILED,
                 "completed_at": timestamp,
                 "updated_at": timestamp,
                 "error": str(error),
@@ -678,6 +678,7 @@ def fail_job(
         {
             "school_id": str(school_id),
             "_id": _oid(job_id),
+            "status": JOB_RUNNING,
         },
         update,
         return_document=True,
@@ -710,7 +711,7 @@ def cancel_job(
         },
         {
             "$set": {
-                "status": STATUS_CANCELLED,
+                "status": JOB_CANCELLED,
                 "completed_at": timestamp,
                 "updated_at": timestamp,
                 "error": reason,
@@ -748,7 +749,7 @@ def recover_stale_jobs(
 
     query = {
         "school_id": str(school_id),
-        "status": STATUS_RUNNING,
+        "status": JOB_RUNNING,
         "$or": [
             {
                 "locked_until": {
@@ -767,7 +768,7 @@ def recover_stale_jobs(
         query,
         {
             "$set": {
-                "status": STATUS_RETRYING,
+                "status": JOB_RETRYING,
                 "next_retry_at": timestamp,
                 "updated_at": timestamp,
                 "error": "Automation worker lock expired.",
@@ -803,13 +804,13 @@ def ready_jobs(
         "school_id": str(school_id),
         "$or": [
             {
-                "status": STATUS_PENDING,
+                "status": JOB_PENDING,
                 "scheduled_at": {
                     "$lte": timestamp,
                 },
             },
             {
-                "status": STATUS_RETRYING,
+                "status": JOB_RETRYING,
                 "next_retry_at": {
                     "$lte": timestamp,
                 },
