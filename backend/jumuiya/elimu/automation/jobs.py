@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from uuid import uuid4
 
 from bson import ObjectId
 
@@ -240,6 +241,7 @@ def build_idempotency_key(
         context.get("event_id")
         or context.get("idempotency_key")
         or context.get("source_event_id")
+        or context.get("request_id")
     )
 
     if event_id:
@@ -259,7 +261,10 @@ def build_idempotency_key(
         or "manual"
     )
 
-    return f"{school}:{rule_id}:{trigger}"
+    # Without a stable source event ID, treating every invocation of
+    # the same trigger as identical would permanently suppress later
+    # legitimate runs. Generate a unique invocation key instead.
+    return f"{school}:{rule_id}:{trigger}:invocation:{uuid4().hex}"
 
 
 def find_existing_job(
