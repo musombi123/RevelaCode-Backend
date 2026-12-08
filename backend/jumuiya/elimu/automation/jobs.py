@@ -550,6 +550,7 @@ def claim_job(
             "status": JOB_RUNNING,
             "started_at": timestamp,
             "locked_until": locked_until,
+            "claim_token": uuid4().hex,
             "updated_at": timestamp,
         },
         "$inc": {
@@ -574,18 +575,23 @@ def complete_job(
     school_id: str | Any,
     job_id: str,
     result: Any = None,
+    claim_token: str | None = None,
 ) -> dict | None:
     """
     Mark a claimed job as successfully completed.
     """
     timestamp = now()
 
+    query = {
+        "school_id": str(school_id),
+        "_id": _oid(job_id),
+        "status": JOB_RUNNING,
+    }
+    if claim_token:
+        query["claim_token"] = str(claim_token)
+
     document = collection(JOBS).find_one_and_update(
-        {
-            "school_id": str(school_id),
-            "_id": _oid(job_id),
-            "status": JOB_RUNNING,
-        },
+        query,
         {
             "$set": {
                 "status": JOB_SUCCEEDED,
@@ -594,6 +600,7 @@ def complete_job(
                 "result": result,
                 "error": None,
                 "locked_until": None,
+                "claim_token": None,
             }
         },
         return_document=True,
@@ -612,6 +619,7 @@ def fail_job(
     error: Any,
     retry: bool = True,
     retry_delay_seconds: int = DEFAULT_RETRY_DELAY_SECONDS,
+    claim_token: str | None = None,
 ) -> dict | None:
     """
     Fail a running job.
@@ -674,12 +682,17 @@ def fail_job(
             }
         }
 
+    query = {
+        "school_id": str(school_id),
+        "_id": _oid(job_id),
+        "status": JOB_RUNNING,
+    }
+    if claim_token:
+        query["claim_token"] = str(claim_token)
+    update["$set"]["claim_token"] = None
+
     document = collection(JOBS).find_one_and_update(
-        {
-            "school_id": str(school_id),
-            "_id": _oid(job_id),
-            "status": JOB_RUNNING,
-        },
+        query,
         update,
         return_document=True,
     )
@@ -773,6 +786,7 @@ def recover_stale_jobs(
                 "updated_at": timestamp,
                 "error": "Automation worker lock expired.",
                 "locked_until": None,
+                "claim_token": None,
             }
         },
     )
