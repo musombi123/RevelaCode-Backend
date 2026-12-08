@@ -143,7 +143,9 @@ def _execute_claimed_job(job: dict) -> dict:
             "the job was not executed."
         )
 
-    payload = job.get("payload") if isinstance(job.get("payload"), dict) else {}
+    payload = rule.get("configuration") if isinstance(rule.get("configuration"), dict) else {}
+    job_payload = job.get("payload") if isinstance(job.get("payload"), dict) else {}
+    payload = {**payload, **job_payload}
     if action == "create_alert":
         return _execute_create_alert(job, payload)
 
