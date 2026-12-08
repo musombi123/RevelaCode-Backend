@@ -57,7 +57,11 @@ def _iso(value: Any) -> Any:
     return value
 
 
-def _serialize(document: dict | None) -> dict | None:
+def _serialize(
+    document: dict | None,
+    *,
+    include_claim_token: bool = False,
+) -> dict | None:
     """
     Convert a MongoDB document into a JSON-safe dictionary.
     """
@@ -65,6 +69,8 @@ def _serialize(document: dict | None) -> dict | None:
         return None
 
     result = dict(document)
+    if not include_claim_token:
+        result.pop("claim_token", None)
 
     if "_id" in result:
         result["_id"] = str(result["_id"])
@@ -564,7 +570,7 @@ def claim_job(
         return_document=True,
     )
 
-    return _serialize(document)
+    return _serialize(document, include_claim_token=True)
 
 
 # ============================================================
