@@ -1157,6 +1157,8 @@ def send_student_fee_reminder():
         "channels_sent": sent_channels,
         "warnings": warnings,
         "manual_whatsapp_url": manual_whatsapp_url,
+        "approval_required": bool(manual_whatsapp_url),
+        "whatsapp_delivery_status": "manual_send_required" if manual_whatsapp_url else "not_sent",
         "whatsapp_message_id": whatsapp_message_id,
         "delivery_status": "sent" if sent_channels else "manual_send_required",
     }
