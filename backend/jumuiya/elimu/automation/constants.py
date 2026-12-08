@@ -29,6 +29,7 @@ JOB_SUCCEEDED = "succeeded"
 JOB_FAILED = "failed"
 JOB_RETRYING = "retrying"
 JOB_CANCELLED = "cancelled"
+JOB_NEEDS_REVIEW = "needs_review"
 
 
 JOB_STATUSES = (
@@ -38,4 +39,5 @@ JOB_STATUSES = (
     JOB_FAILED,
     JOB_RETRYING,
     JOB_CANCELLED,
+    JOB_NEEDS_REVIEW,
 )
