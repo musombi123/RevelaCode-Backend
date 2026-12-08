@@ -85,6 +85,29 @@ def _daily_runner_loop() -> None:
         time.sleep(3600)
 
 
+
+def _elimu_automation_loop() -> None:
+    """Poll the durable Elimu automation queue with bounded work per cycle."""
+    interval = max(5, int(os.getenv("ELIMU_AUTOMATION_POLL_SECONDS", "15")))
+    logger.info("Elimu automation dispatcher started | interval=%ss", interval)
+    while True:
+        enabled = os.getenv("ELIMU_AUTOMATION_WORKER_ENABLED", "true").strip().casefold()
+        if enabled == "true":
+            try:
+                from backend.jumuiya.elimu.automation.worker import run_worker_cycle
+
+                result = run_worker_cycle(batch_size=25)
+                if result.get("claimed"):
+                    logger.info(
+                        "Elimu automation cycle | examined=%s claimed=%s",
+                        result.get("examined"),
+                        result.get("claimed"),
+                    )
+            except Exception:
+                logger.exception("Elimu automation dispatcher cycle failed")
+        time.sleep(interval)
+
+
 def start_background_jobs() -> None:
     """Start the legacy job loops once in this worker process."""
     global _background_jobs_started
@@ -96,6 +119,13 @@ def start_background_jobs() -> None:
         _background_jobs_started = True
 
     _sda_importer_thread()
+    automation_thread = threading.Thread(
+        target=_elimu_automation_loop,
+        name="Elimu-Automation-Worker",
+        daemon=True,
+    )
+    automation_thread.start()
+    logger.info("Elimu automation worker thread started")
     thread = threading.Thread(
         target=_daily_runner_loop,
         name="Daily-Runner",
