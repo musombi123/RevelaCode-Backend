@@ -20,6 +20,7 @@ SCHOOLS = "jumuiya_schools"
 STUDENTS = "jumuiya_students"
 FEES = "jumuiya_fees"
 REMINDERS = "jumuiya_elimu_fee_reminders"
+MONITOR_STATE = "jumuiya_elimu_fee_monitor_state"
 MAX_SCHOOLS_PER_CYCLE = 25
 MAX_STUDENTS_PER_SCHOOL = 1000
 MAX_FEE_ROWS_PER_SCHOOL = 5000
@@ -82,7 +83,23 @@ def run_fee_monitoring_cycle(today=None):
     if not isinstance(local_today, date):
         raise ValueError("today must be a date or datetime.")
 
-    schools = list(collection(SCHOOLS).find({}).limit(MAX_SCHOOLS_PER_CYCLE))
+    school_collection = collection(SCHOOLS)
+    total_schools = school_collection.count_documents({})
+    state_collection = collection(MONITOR_STATE)
+    state = state_collection.find_one({"_id": "daily_fee_monitor"}) or {}
+    offset = max(0, int(state.get("offset") or 0))
+    if total_schools and offset >= total_schools:
+        offset = 0
+    schools = list(
+        school_collection.find({}).sort("_id", 1).skip(offset).limit(MAX_SCHOOLS_PER_CYCLE)
+    )
+    if total_schools:
+        next_offset = 0 if offset + len(schools) >= total_schools else offset + len(schools)
+        state_collection.update_one(
+            {"_id": "daily_fee_monitor"},
+            {"$set": {"offset": next_offset, "updated_at": datetime.now(timezone.utc)}},
+            upsert=True,
+        )
     examined = 0
     drafts_created = 0
     skipped = 0
