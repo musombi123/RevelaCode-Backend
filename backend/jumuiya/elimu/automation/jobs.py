@@ -67,6 +67,8 @@ def _serialize(document: dict | None) -> dict | None:
         return None
 
     result = dict(document)
+    # Worker lease tokens are internal fencing credentials, never API data.
+    result.pop("_worker_token", None)
 
     if "_id" in result:
         result["_id"] = str(result["_id"])
@@ -605,7 +607,8 @@ def complete_job(
                 "result": result,
                 "error": None,
                 "locked_until": None,
-            }
+            },
+            "$unset": {"_worker_token": ""},
         },
         return_document=True,
     )
@@ -695,6 +698,7 @@ def fail_job(
     }
     if worker_token:
         update_query["_worker_token"] = str(worker_token)
+    update["$unset"] = {"_worker_token": ""}
     document = collection(JOBS).find_one_and_update(
         update_query,
         update,
@@ -732,7 +736,8 @@ def mark_needs_review(
                 "error": str(reason),
                 "result": result,
                 "locked_until": None,
-            }
+            },
+            "$unset": {"_worker_token": ""},
         },
         return_document=True,
     )
