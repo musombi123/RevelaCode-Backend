@@ -73,7 +73,7 @@ def test_job_cannot_change_action_after_rule_creation():
         "action": "send_reminder",
     }
 
-    with patch.object(worker, "_rule_for_job", return_value=rule), \\
+    with patch.object(worker, "_rule_for_job", return_value=rule), \
          patch.object(worker, "authorize"):
         with pytest.raises(ValueError, match="does not match its source rule"):
             worker._execute_claimed_job(job)
