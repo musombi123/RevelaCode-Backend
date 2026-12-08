@@ -58,8 +58,8 @@ def _review(school_id, job_id, token, reason, *, rule_id=None, action=None):
     return updated
 
 
-def _execute_create_alert(school_id, actor_id, payload):
-    """Persist an in-app alert only for active members of this school."""
+def _execute_create_alert(school_id, actor_id, payload, job_id):
+    """Persist idempotent in-app alerts only for active members of this school."""
     title = str(payload.get("title") or "").strip()[:160]
     message = str(payload.get("message") or "").strip()[:2000]
     severity = str(payload.get("severity") or "info").strip().lower()
@@ -74,11 +74,12 @@ def _execute_create_alert(school_id, actor_id, payload):
     if not isinstance(recipients, list) or not recipients or len(recipients) > 50:
         raise ValueError("create_alert recipients must contain 1 to 50 school members.")
 
-    delivered = []
-    for raw_user_id in recipients:
-        user_id = str(raw_user_id or "").strip()
-        if not user_id:
-            continue
+    recipients = list(dict.fromkeys(str(value or "").strip() for value in recipients))
+    if any(not value for value in recipients):
+        raise ValueError("create_alert recipients cannot contain empty user IDs.")
+
+    # Validate the entire recipient set before creating any notifications.
+    for user_id in recipients:
         membership = collection(MEMBERS).find_one({
             "school_id": str(school_id),
             "user_id": user_id,
@@ -86,17 +87,26 @@ def _execute_create_alert(school_id, actor_id, payload):
         })
         if not membership:
             raise PermissionError("An alert recipient is not an active member of this school.")
-        record = notify(user_id, {
-            "title": title,
-            "message": message,
-            "type": severity,
-            "data": {
-                "source": "elimu_automation",
-                "school_id": str(school_id),
-            },
+
+    delivered = []
+    for user_id in recipients:
+        existing = collection("jumuiya_notifications").find_one({
+            "user_id": user_id,
+            "data.automation_job_id": str(job_id),
         })
-        if not record:
-            raise RuntimeError("The school alert could not be persisted.")
+        if not existing:
+            record = notify(user_id, {
+                "title": title,
+                "message": message,
+                "type": severity,
+                "data": {
+                    "source": "elimu_automation",
+                    "school_id": str(school_id),
+                    "automation_job_id": str(job_id),
+                },
+            })
+            if not record:
+                raise RuntimeError("The school alert could not be persisted.")
         delivered.append(user_id)
 
     return {
@@ -106,7 +116,6 @@ def _execute_create_alert(school_id, actor_id, payload):
         "recipients": delivered,
         "title": title,
     }
-
 
 def execute_claimed_job(claimed_job):
     """Execute one claimed job and enforce a fenced terminal transition."""
@@ -159,7 +168,7 @@ def execute_claimed_job(claimed_job):
             payload.update(claimed_job["payload"])
 
         if action == "create_alert":
-            result = _execute_create_alert(school_id, actor_id, payload)
+            result = _execute_create_alert(school_id, actor_id, payload, job_id)
         else:
             return _review(
                 school_id, job_id, token,
