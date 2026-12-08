@@ -9,6 +9,7 @@ from typing import Any
 from bson import ObjectId
 from pymongo import ReturnDocument
 
+from backend.db import client
 from backend.jumuiya.core.database import collection
 from backend.jumuiya.core.errors import APIError
 from backend.jumuiya.elimu.permissions import authorize
@@ -122,20 +123,24 @@ def create_item(user_id: Any, data: dict) -> dict:
         "created_at": now,
         "updated_at": now,
     }
-    result = collection(ITEMS).insert_one(document)
-    document["_id"] = result.inserted_id
-    if opening_quantity > 0:
-        collection(MOVEMENTS).insert_one({
-            "school_id": school_id,
-            "item_id": str(result.inserted_id),
-            "item_name": name,
-            "movement_type": "opening",
-            "quantity": opening_quantity,
-            "unit": unit,
-            "notes": "Opening balance entered when inventory item was created.",
-            "created_by_user_id": _uid(user_id),
-            "created_at": now,
-        })
+    # The item and its opening movement form one accounting fact.
+    # Commit both together so the stock ledger cannot omit an opening balance.
+    with client.start_session() as session:
+        with session.start_transaction():
+            result = collection(ITEMS).insert_one(document, session=session)
+            document["_id"] = result.inserted_id
+            if opening_quantity > 0:
+                collection(MOVEMENTS).insert_one({
+                    "school_id": school_id,
+                    "item_id": str(result.inserted_id),
+                    "item_name": name,
+                    "movement_type": "opening",
+                    "quantity": opening_quantity,
+                    "unit": unit,
+                    "notes": "Opening balance entered when inventory item was created.",
+                    "created_by_user_id": _uid(user_id),
+                    "created_at": now,
+                }, session=session)
     return {"item": _doc(document)}
 
 
@@ -182,28 +187,34 @@ def record_movement(user_id: Any, data: dict) -> dict:
     if movement_type == "issue":
         query["quantity"] = {"$gte": quantity}
     delta = quantity if movement_type == "receive" else -quantity
-    item = collection(ITEMS).find_one_and_update(
-        query,
-        {"$inc": {"quantity": delta}, "$set": {"updated_by_user_id": _uid(user_id), "updated_at": _now()}},
-        return_document=ReturnDocument.AFTER,
-    )
-    if not item:
-        if not _owned(ITEMS, school_id, item_id):
-            raise APIError("Inventory item was not found in this school.", 404, "inventory_item_not_found")
-        raise APIError("There is not enough stock to issue that quantity.", 409, "insufficient_stock")
-    movement = {
-        "school_id": school_id,
-        "item_id": str(item.get("_id")),
-        "item_name": item.get("name", ""),
-        "movement_type": movement_type,
-        "quantity": quantity,
-        "unit": item.get("unit", "units"),
-        "notes": _text(data.get("notes"), 1000),
-        "created_by_user_id": _uid(user_id),
-        "created_at": _now(),
-    }
-    result = collection(MOVEMENTS).insert_one(movement)
-    movement["_id"] = result.inserted_id
+    movement = None
+    item = None
+    # Stock balance and immutable movement ledger must commit atomically.
+    with client.start_session() as session:
+        with session.start_transaction():
+            item = collection(ITEMS).find_one_and_update(
+                query,
+                {"$inc": {"quantity": delta}, "$set": {"updated_by_user_id": _uid(user_id), "updated_at": _now()}},
+                return_document=ReturnDocument.AFTER,
+                session=session,
+            )
+            if not item:
+                if not _owned(ITEMS, school_id, item_id):
+                    raise APIError("Inventory item was not found in this school.", 404, "inventory_item_not_found")
+                raise APIError("There is not enough stock to issue that quantity.", 409, "insufficient_stock")
+            movement = {
+                "school_id": school_id,
+                "item_id": str(item.get("_id")),
+                "item_name": item.get("name", ""),
+                "movement_type": movement_type,
+                "quantity": quantity,
+                "unit": item.get("unit", "units"),
+                "notes": _text(data.get("notes"), 1000),
+                "created_by_user_id": _uid(user_id),
+                "created_at": _now(),
+            }
+            result = collection(MOVEMENTS).insert_one(movement, session=session)
+            movement["_id"] = result.inserted_id
     return {"item": _doc(item), "movement": _doc(movement)}
 
 

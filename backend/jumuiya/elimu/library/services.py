@@ -7,6 +7,7 @@ from math import isfinite
 from typing import Any
 
 from bson import ObjectId
+from backend.db import client
 from pymongo import ReturnDocument
 
 from backend.jumuiya.core.database import collection
@@ -177,35 +178,45 @@ def create_loan(user_id: Any, data: dict) -> dict:
     due_date = _text(data.get("due_date"), 40)
     if not borrower:
         raise APIError("Borrower name is required.", 422, "validation_error")
-    book = collection(BOOKS).find_one_and_update(
-        {"school_id": school_id, "_id": {"$in": candidates}, "copies_available": {"$gte": 1}},
-        {"$inc": {"copies_available": -1}, "$set": {"updated_at": _now()}},
-        return_document=ReturnDocument.AFTER,
-    )
-    if not book:
-        exists = collection(BOOKS).find_one({"school_id": school_id, "_id": {"$in": candidates}})
-        if not exists:
-            raise APIError("Book was not found in this school.", 404, "book_not_found")
-        raise APIError("No copies of this book are currently available.", 409, "book_unavailable")
-    now = _now()
+    book = None
     loan = {
         "school_id": school_id,
-        "book_id": str(book.get("_id")),
-        "book_title": book.get("title", ""),
         "borrower_name": borrower,
         "admission_number": admission_number,
         "issued_by_user_id": _text(user_id, 160),
-        "issued_at": now,
+        "issued_at": _now(),
         "due_date": due_date,
         "status": "active",
         "returned_at": None,
         "returned_by_user_id": "",
         "notes": _text(data.get("notes"), 1000),
-        "created_at": now,
-        "updated_at": now,
+        "created_at": _now(),
+        "updated_at": _now(),
     }
-    result = collection(LOANS).insert_one(loan)
-    loan["_id"] = result.inserted_id
+    # Decrementing catalogue availability and creating the loan are one
+    # circulation operation; a partial commit would lose a book copy.
+    with client.start_session() as session:
+        with session.start_transaction():
+            book = collection(BOOKS).find_one_and_update(
+                {"school_id": school_id, "_id": {"$in": candidates}, "copies_available": {"$gte": 1}},
+                {"$inc": {"copies_available": -1}, "$set": {"updated_at": _now()}},
+                return_document=ReturnDocument.AFTER,
+                session=session,
+            )
+            if not book:
+                exists = collection(BOOKS).find_one(
+                    {"school_id": school_id, "_id": {"$in": candidates}},
+                    session=session,
+                )
+                if not exists:
+                    raise APIError("Book was not found in this school.", 404, "book_not_found")
+                raise APIError("No copies of this book are currently available.", 409, "book_unavailable")
+            loan.update({
+                "book_id": str(book.get("_id")),
+                "book_title": book.get("title", ""),
+            })
+            result = collection(LOANS).insert_one(loan, session=session)
+            loan["_id"] = result.inserted_id
     return {"loan": _doc(loan), "book": _doc(book)}
 
 
@@ -214,21 +225,32 @@ def return_loan(user_id: Any, loan_id: Any, data: dict | None = None) -> dict:
     candidates = _id_candidates(loan_id)
     if not candidates:
         raise APIError("A valid loan ID is required.", 422, "invalid_loan_id")
-    loan = collection(LOANS).find_one_and_update(
-        {"school_id": school_id, "_id": {"$in": candidates}, "status": "active"},
-        {"$set": {"status": "returned", "returned_at": _now(), "returned_by_user_id": _text(user_id, 160), "return_notes": _text((data or {}).get("notes"), 1000), "updated_at": _now()}},
-        return_document=ReturnDocument.AFTER,
-    )
-    if not loan:
-        existing = collection(LOANS).find_one({"school_id": school_id, "_id": {"$in": candidates}})
-        if not existing:
-            raise APIError("Loan was not found in this school.", 404, "loan_not_found")
-        raise APIError("This loan has already been returned.", 409, "loan_already_returned")
-    book = collection(BOOKS).find_one_and_update(
-        {"school_id": school_id, "_id": {"$in": _id_candidates(loan.get("book_id"))}},
-        {"$inc": {"copies_available": 1}, "$set": {"updated_at": _now()}},
-        return_document=ReturnDocument.AFTER,
-    )
-    if not book:
-        raise APIError("Loan was returned, but its catalogue record is missing. Contact the school administrator.", 409, "book_missing")
+    loan = None
+    book = None
+    # Marking the loan returned and restoring the available copy must
+    # commit together; otherwise the catalogue and circulation ledger drift.
+    with client.start_session() as session:
+        with session.start_transaction():
+            loan = collection(LOANS).find_one_and_update(
+                {"school_id": school_id, "_id": {"$in": candidates}, "status": "active"},
+                {"$set": {"status": "returned", "returned_at": _now(), "returned_by_user_id": _text(user_id, 160), "return_notes": _text((data or {}).get("notes"), 1000), "updated_at": _now()}},
+                return_document=ReturnDocument.AFTER,
+                session=session,
+            )
+            if not loan:
+                existing = collection(LOANS).find_one(
+                    {"school_id": school_id, "_id": {"$in": candidates}},
+                    session=session,
+                )
+                if not existing:
+                    raise APIError("Loan was not found in this school.", 404, "loan_not_found")
+                raise APIError("This loan has already been returned.", 409, "loan_already_returned")
+            book = collection(BOOKS).find_one_and_update(
+                {"school_id": school_id, "_id": {"$in": _id_candidates(loan.get("book_id"))}},
+                {"$inc": {"copies_available": 1}, "$set": {"updated_at": _now()}},
+                return_document=ReturnDocument.AFTER,
+                session=session,
+            )
+            if not book:
+                raise APIError("The loan's catalogue record is missing; the return was not committed. Contact the school administrator.", 409, "book_missing")
     return {"loan": _doc(loan), "book": _doc(book)}

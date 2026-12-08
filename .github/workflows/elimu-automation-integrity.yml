@@ -1,0 +1,64 @@
+name: Elimu automation and stock integrity
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "backend/jumuiya/elimu/automation/**"
+      - "backend/jumuiya/elimu/inventory/services.py"
+      - "backend/jumuiya/elimu/library/services.py"
+      - "tests/test_elimu_automation_jobs.py"
+      - "tests/test_elimu_inventory_library_transactions.py"
+      - ".github/workflows/elimu-automation-integrity.yml"
+  push:
+    branches: [main]
+    paths:
+      - "backend/jumuiya/elimu/automation/**"
+      - "backend/jumuiya/elimu/inventory/services.py"
+      - "backend/jumuiya/elimu/library/services.py"
+      - "tests/test_elimu_automation_jobs.py"
+      - "tests/test_elimu_inventory_library_transactions.py"
+      - ".github/workflows/elimu-automation-integrity.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  focused-elimu-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mongodb:
+        image: mongo:7.0
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ ping: 1 }).ok'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install focused test dependencies
+        run: python -m pip install Flask pymongo pytest python-dotenv
+      - name: Compile Elimu automation and inventory modules
+        run: >-
+          python -m py_compile
+          backend/jumuiya/elimu/automation/constants.py
+          backend/jumuiya/elimu/automation/jobs.py
+          backend/jumuiya/elimu/automation/services.py
+          backend/jumuiya/elimu/automation/actions.py
+          backend/jumuiya/elimu/inventory/services.py
+          backend/jumuiya/elimu/library/services.py
+      - name: Run Elimu automation and integrity regression tests
+        env:
+          PYTHONPATH: .
+          MONGO_URI: mongodb://127.0.0.1:27017/elimu_integrity_test
+          MONGO_DB_NAME: elimu_integrity_test
+        run: >-
+          python -m pytest -q
+          tests/test_elimu_automation_jobs.py
+          tests/test_elimu_inventory_library_transactions.py
