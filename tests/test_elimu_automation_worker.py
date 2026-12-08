@@ -33,14 +33,14 @@ def test_create_alert_requires_real_message_and_active_school_recipients():
         {"user_id": "principal-1"},
     ]
     with patch.object(worker, "collection") as collection, \
-         patch.object(worker, "notify", side_effect=lambda uid, data: {"id": uid}) as notify:
+         patch.object(worker, "_persist_alert_notification", return_value=True) as persist:
         collection.return_value.find.return_value.limit.return_value = members
         result = worker._execute_create_alert(job, payload)
 
     assert result["status"] == "completed"
     assert result["recipient_count"] == 2
     assert result["recipient_user_ids"] == ["principal-1", "owner-1"]
-    assert notify.call_count == 2
+    assert persist.call_count == 2
 
 
 def test_create_alert_rejects_empty_message():
