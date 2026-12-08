@@ -15,6 +15,7 @@ from .constants import (
     DEFAULT_RETRY_DELAY_SECONDS,
     JOB_CANCELLED,
     JOB_FAILED,
+    JOB_NEEDS_REVIEW,
     JOB_PENDING,
     JOB_RETRYING,
     JOB_RUNNING,
@@ -38,6 +39,7 @@ TERMINAL_STATUSES = {
     JOB_SUCCEEDED,
     JOB_FAILED,
     JOB_CANCELLED,
+    JOB_NEEDS_REVIEW,
 }
 
 # ============================================================
@@ -550,6 +552,7 @@ def claim_job(
             "status": JOB_RUNNING,
             "started_at": timestamp,
             "locked_until": locked_until,
+            "_worker_token": uuid4().hex,
             "updated_at": timestamp,
         },
         "$inc": {
@@ -563,7 +566,10 @@ def claim_job(
         return_document=True,
     )
 
-    return _serialize(document)
+    serialized = _serialize(document)
+    if serialized and document.get("_worker_token"):
+        serialized["worker_token"] = document["_worker_token"]
+    return serialized
 
 
 # ============================================================
@@ -574,18 +580,23 @@ def complete_job(
     school_id: str | Any,
     job_id: str,
     result: Any = None,
+    worker_token: str | None = None,
 ) -> dict | None:
     """
     Mark a claimed job as successfully completed.
     """
     timestamp = now()
 
+    query = {
+        "school_id": str(school_id),
+        "_id": _oid(job_id),
+        "status": JOB_RUNNING,
+    }
+    if worker_token:
+        query["_worker_token"] = str(worker_token)
+
     document = collection(JOBS).find_one_and_update(
-        {
-            "school_id": str(school_id),
-            "_id": _oid(job_id),
-            "status": JOB_RUNNING,
-        },
+        query,
         {
             "$set": {
                 "status": JOB_SUCCEEDED,
@@ -612,6 +623,7 @@ def fail_job(
     error: Any,
     retry: bool = True,
     retry_delay_seconds: int = DEFAULT_RETRY_DELAY_SECONDS,
+    worker_token: str | None = None,
 ) -> dict | None:
     """
     Fail a running job.
@@ -622,12 +634,14 @@ def fail_job(
     """
     timestamp = now()
 
-    current = collection(JOBS).find_one(
-        {
-            "school_id": str(school_id),
-            "_id": _oid(job_id),
-        }
-    )
+    current_query = {
+        "school_id": str(school_id),
+        "_id": _oid(job_id),
+        "status": JOB_RUNNING,
+    }
+    if worker_token:
+        current_query["_worker_token"] = str(worker_token)
+    current = collection(JOBS).find_one(current_query)
 
     if not current:
         return None
@@ -674,16 +688,54 @@ def fail_job(
             }
         }
 
+    update_query = {
+        "school_id": str(school_id),
+        "_id": _oid(job_id),
+        "status": JOB_RUNNING,
+    }
+    if worker_token:
+        update_query["_worker_token"] = str(worker_token)
+    document = collection(JOBS).find_one_and_update(
+        update_query,
+        update,
+        return_document=True,
+    )
+
+    return _serialize(document)
+
+
+# ============================================================
+# MANUAL REVIEW
+# ============================================================
+
+def mark_needs_review(
+    school_id: str | Any,
+    job_id: str,
+    reason: str,
+    worker_token: str,
+    result: Any = None,
+) -> dict | None:
+    """Stop a claimed job safely when it requires a human or unsupported action."""
+    timestamp = now()
     document = collection(JOBS).find_one_and_update(
         {
             "school_id": str(school_id),
             "_id": _oid(job_id),
             "status": JOB_RUNNING,
+            "_worker_token": str(worker_token),
         },
-        update,
+        {
+            "$set": {
+                "status": JOB_NEEDS_REVIEW,
+                "completed_at": timestamp,
+                "updated_at": timestamp,
+                "error": str(reason),
+                "result": result,
+                "locked_until": None,
+            }
+        },
         return_document=True,
     )
-
     return _serialize(document)
 
 
