@@ -16,6 +16,7 @@ from bson import ObjectId
 from pymongo.errors import DuplicateKeyError
 
 from backend.jumuiya.core.database import collection
+from backend.jumuiya.core.errors import APIError
 from backend.jumuiya.elimu.permissions import authorize
 from backend.jumuiya.notifications.models import notification_document
 
@@ -236,7 +237,7 @@ def run_worker_cycle(batch_size: int = 20) -> dict:
             )
             counts["succeeded"] += 1
         except Exception as exc:
-            permanent = isinstance(exc, (ValueError, PermissionError))
+            permanent = isinstance(exc, (ValueError, PermissionError, APIError))
             failed = jobs.fail_job(
                 school_id,
                 job_id,
@@ -269,10 +270,19 @@ def run_worker_cycle(batch_size: int = 20) -> dict:
     }
 
 
+def _bounded_env_int(name: str, default: int, minimum: int, maximum: int) -> int:
+    try:
+        value = int(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        logger.warning("Invalid %s value; using default=%s", name, default)
+        value = default
+    return max(minimum, min(value, maximum))
+
+
 def run_worker_loop() -> None:
     """Poll with a bounded batch; errors never terminate the worker process."""
-    interval = max(5, min(int(os.getenv("ELIMU_AUTOMATION_POLL_SECONDS", "15")), 300))
-    batch_size = max(1, min(int(os.getenv("ELIMU_AUTOMATION_BATCH_SIZE", "20")), 100))
+    interval = _bounded_env_int("ELIMU_AUTOMATION_POLL_SECONDS", 15, 5, 300)
+    batch_size = _bounded_env_int("ELIMU_AUTOMATION_BATCH_SIZE", 20, 1, 100)
     logger.info("Elimu automation dispatcher started (interval=%ss batch=%s)", interval, batch_size)
     while True:
         try:
