@@ -80,7 +80,7 @@ def _persist_alert_once(user_id, school_id, job_id, title, message, severity):
     document["_id"] = notification_id
     try:
         result = collection("jumuiya_notifications").update_one(
-            {"_id": notification_id},
+            {"_id": notification_id, "user_id": str(user_id)},
             {"$setOnInsert": document},
             upsert=True,
         )
