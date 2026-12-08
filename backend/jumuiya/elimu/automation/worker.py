@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from bson import ObjectId
 
 from backend.jumuiya.core.database import collection
+from backend.jumuiya.core.errors import APIError
 from backend.jumuiya.elimu.permissions import MEMBERS, authorize
 from backend.jumuiya.notifications.services import notify
 
@@ -183,7 +184,7 @@ def execute_claimed_job(claimed_job):
             return {"status": "succeeded", "job_id": job_id}
         return {"status": "lease_lost", "job_id": job_id}
 
-    except (PermissionError, ValueError) as exc:
+    except (APIError, PermissionError, ValueError) as exc:
         return _review(
             school_id, job_id, token, str(exc),
             rule_id=rule_id, action=action,
