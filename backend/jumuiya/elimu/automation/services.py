@@ -1000,7 +1000,7 @@ def retry_job(
 
     if current.get("status") not in {
         jobs.JOB_FAILED,
-        jobs.STATUS_CANCELLED,
+        jobs.JOB_CANCELLED,
     }:
         raise ValueError(
             "Only failed or cancelled jobs can be retried."
@@ -1159,10 +1159,11 @@ def automation_status(
             "failed": failed,
             "succeeded": succeeded,
         },
-        "healthy": (
-            failed == 0
-            and running >= 0
-        ),
+        # A non-negative running count is guaranteed by MongoDB and
+        # is not a health signal. Failed or waiting-retry jobs indicate
+        # that the automation queue needs operator attention.
+        "healthy": failed == 0 and retrying == 0,
+        "degraded": failed > 0 or retrying > 0,
         "generated_at": now().isoformat(),
     }
 
