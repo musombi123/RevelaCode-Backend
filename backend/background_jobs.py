@@ -103,3 +103,23 @@ def start_background_jobs() -> None:
     )
     thread.start()
     logger.info("Daily runner thread started")
+
+    # Elimu's durable automation queue runs only in the dedicated worker
+    # process, never inside Flask/Gunicorn request workers.
+    enabled = os.getenv("ELIMU_AUTOMATION_WORKER_ENABLED", "true").strip().casefold()
+    if enabled == "true":
+        automation_thread = threading.Thread(
+            target=_elimu_automation_loop,
+            name="Elimu-Automation-Dispatcher",
+            daemon=True,
+        )
+        automation_thread.start()
+        logger.info("Elimu automation dispatcher thread started")
+    else:
+        logger.info("Elimu automation dispatcher disabled by configuration")
+
+
+def _elimu_automation_loop() -> None:
+    from backend.jumuiya.elimu.automation.worker import run_worker_loop
+
+    run_worker_loop()
