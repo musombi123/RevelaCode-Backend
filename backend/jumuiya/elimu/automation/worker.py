@@ -6,7 +6,7 @@ handlers remain in needs_review until their real domain integrations exist.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from hashlib import sha256
 
 from bson import ObjectId
@@ -254,6 +254,7 @@ def run_worker_cycle(batch_size=25):
     """Claim and process a bounded batch across all school tenants."""
     limit = max(1, min(int(batch_size or 25), MAX_BATCH_SIZE))
     timestamp = _now()
+    recovery = jobs.recover_all_stale_jobs()
     query = {
         "$or": [
             {"status": "pending", "scheduled_at": {"$lte": timestamp}},
@@ -276,6 +277,7 @@ def run_worker_cycle(batch_size=25):
             continue
         outcomes.append(execute_claimed_job(claimed))
     return {
+        "recovered": int(recovery.get("recovered", 0)),
         "examined": len(candidates),
         "claimed": len(outcomes),
         "outcomes": outcomes,
