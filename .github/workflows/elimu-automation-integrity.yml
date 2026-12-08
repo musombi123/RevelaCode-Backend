@@ -5,9 +5,11 @@ on:
     branches: [main]
     paths:
       - "backend/jumuiya/elimu/automation/**"
+      - "backend/background_jobs.py"
       - "backend/jumuiya/elimu/inventory/services.py"
       - "backend/jumuiya/elimu/library/services.py"
       - "tests/test_elimu_automation_jobs.py"
+      - "tests/test_elimu_automation_worker.py"
       - "tests/test_elimu_inventory_library_transactions.py"
       - ".github/workflows/elimu-automation-integrity.yml"
   push:
@@ -51,6 +53,8 @@ jobs:
           backend/jumuiya/elimu/automation/jobs.py
           backend/jumuiya/elimu/automation/services.py
           backend/jumuiya/elimu/automation/actions.py
+          backend/jumuiya/elimu/automation/worker.py
+          backend/background_jobs.py
           backend/jumuiya/elimu/inventory/services.py
           backend/jumuiya/elimu/library/services.py
       - name: Run Elimu automation and integrity regression tests
@@ -61,4 +65,5 @@ jobs:
         run: >-
           python -m pytest -q
           tests/test_elimu_automation_jobs.py
+          tests/test_elimu_automation_worker.py
           tests/test_elimu_inventory_library_transactions.py
