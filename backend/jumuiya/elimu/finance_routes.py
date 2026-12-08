@@ -1110,34 +1110,12 @@ def send_student_fee_reminder():
         except Exception:
             warnings.append("Email was not sent. Check RESEND_API_KEY, EMAIL_FROM, and the configured sender domain.")
 
-    if guardian_phone_raw:
-        if not whatsapp_phone:
-            warnings.append("WhatsApp could not be prepared because the saved parent phone is not in a supported international format. Use +254… or a Kenyan 07…/01… number.")
-        else:
-            try:
-                template_parameters = [
-                    school_name,
-                    student_name,
-                    student_label,
-                    program,
-                    f"{required:,.2f}",
-                    f"{paid:,.2f}",
-                    f"{balance:,.2f}",
-                    payment_text,
-                ]
-                whatsapp_message_id = _send_fee_reminder_whatsapp(
-                    whatsapp_phone,
-                    template_parameters,
-                )
-                sent_channels.append("whatsapp")
-            except Exception:
-                warnings.append(
-                    "Automatic WhatsApp delivery did not complete. Configure Meta WhatsApp Cloud API credentials and an approved school_fee_reminder utility template. You can still open WhatsApp and send the prepared message manually."
-                )
+    if guardian_phone_raw and not whatsapp_phone:
+        warnings.append("WhatsApp could not be prepared because the saved parent phone is not in a supported international format. Use +254… or a Kenyan 07…/01… number.")
 
-    # Only expose a manual send link if API-based WhatsApp delivery did not succeed.
-    if "whatsapp" in sent_channels:
-        manual_whatsapp_url = ""
+    # Parent reminders are deliberately approval-first: this endpoint prepares
+    # the WhatsApp hand-off but never dispatches a WhatsApp API message. The
+    # Bursar must review the balance and press Send in WhatsApp.
 
     log_record = {
         "school_id": school_id,
@@ -1156,6 +1134,9 @@ def send_student_fee_reminder():
         "status": "sent" if sent_channels else ("manual_send_required" if manual_whatsapp_url else "failed"),
         "channels_attempted": (["email"] if guardian_email else []) + (["whatsapp"] if whatsapp_phone else []),
         "manual_whatsapp_available": bool(manual_whatsapp_url),
+        "manual_whatsapp_url": manual_whatsapp_url,
+        "approval_required": bool(manual_whatsapp_url),
+        "source": "bursar_manual_request",
         "created_at": _now(),
     }
     audit = collection(REMINDERS).insert_one(log_record)
@@ -1176,6 +1157,8 @@ def send_student_fee_reminder():
         "channels_sent": sent_channels,
         "warnings": warnings,
         "manual_whatsapp_url": manual_whatsapp_url,
+        "approval_required": bool(manual_whatsapp_url),
+        "whatsapp_delivery_status": "manual_send_required" if manual_whatsapp_url else "not_sent",
         "whatsapp_message_id": whatsapp_message_id,
         "delivery_status": "sent" if sent_channels else "manual_send_required",
     }
@@ -1403,6 +1386,10 @@ def list_student_fee_reminders():
             "whatsapp_status_history": _serialize(record.get("whatsapp_status_history") or []),
             "whatsapp_last_error_title": _text(record.get("whatsapp_last_error_title"), 240),
             "manual_whatsapp_available": bool(record.get("manual_whatsapp_available")),
+            "manual_whatsapp_url": _text(record.get("manual_whatsapp_url"), 2000),
+            "approval_required": bool(record.get("approval_required", record.get("manual_whatsapp_available"))),
+            "source": _text(record.get("source"), 60),
+            "overdue_fee_items": _serialize(record.get("overdue_fee_items") or []),
             "amount_required": _safe_money(record.get("amount_required")),
             "amount_paid": _safe_money(record.get("amount_paid")),
             "balance": _safe_money(record.get("balance")),

@@ -108,6 +108,30 @@ def _elimu_automation_loop() -> None:
         time.sleep(interval)
 
 
+
+def _elimu_fee_monitoring_loop() -> None:
+    """Create daily overdue-fee review drafts; never dispatch parent messages."""
+    interval = max(900, int(os.getenv("ELIMU_FEE_MONITOR_INTERVAL_SECONDS", "21600")))
+    logger.info("Elimu fee monitoring started | interval=%ss", interval)
+    while True:
+        enabled = os.getenv("ELIMU_FEE_MONITOR_ENABLED", "true").strip().casefold()
+        if enabled == "true":
+            try:
+                from backend.jumuiya.elimu.fee_monitoring import run_fee_monitoring_cycle
+
+                result = run_fee_monitoring_cycle()
+                if result.get("drafts_created"):
+                    logger.info(
+                        "Elimu fee monitoring | schools=%s students=%s drafts=%s",
+                        result.get("schools_examined"),
+                        result.get("students_examined"),
+                        result.get("drafts_created"),
+                    )
+            except Exception:
+                logger.exception("Elimu fee monitoring cycle failed")
+        time.sleep(interval)
+
+
 def start_background_jobs() -> None:
     """Start the legacy job loops once in this worker process."""
     global _background_jobs_started
@@ -126,6 +150,13 @@ def start_background_jobs() -> None:
     )
     automation_thread.start()
     logger.info("Elimu automation worker thread started")
+    fee_monitor_thread = threading.Thread(
+        target=_elimu_fee_monitoring_loop,
+        name="Elimu-Fee-Monitor",
+        daemon=True,
+    )
+    fee_monitor_thread.start()
+    logger.info("Elimu fee monitoring thread started")
     thread = threading.Thread(
         target=_daily_runner_loop,
         name="Daily-Runner",
