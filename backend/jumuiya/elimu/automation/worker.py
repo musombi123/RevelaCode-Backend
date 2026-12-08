@@ -132,7 +132,11 @@ def _execute_claimed_job(job: dict) -> dict:
     # Re-check the rule owner's current membership and permission at execution time.
     authorize(actor_id, "automation.manage", school_id)
 
-    action = str(job.get("action") or rule.get("action") or "").strip().lower()
+    job_action = str(job.get("action") or "").strip().lower()
+    rule_action = str(rule.get("action") or "").strip().lower()
+    if not job_action or job_action != rule_action:
+        raise ValueError("The queued job action does not match its source rule.")
+    action = rule_action
     if action not in EXECUTABLE_ACTIONS:
         raise ValueError(
             f"Action '{action or 'unknown'}' has no verified worker implementation yet; "
