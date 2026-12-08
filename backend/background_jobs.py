@@ -86,17 +86,31 @@ def _daily_runner_loop() -> None:
 
 
 
+def _worker_env_int(name: str, default: int, minimum: int, maximum: int) -> int:
+    try:
+        value = int(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        logger.warning("Invalid %s; using default=%s", name, default)
+        value = default
+    return max(minimum, min(value, maximum))
+
+
 def _elimu_automation_loop() -> None:
     """Poll the durable Elimu automation queue with bounded work per cycle."""
-    interval = max(5, int(os.getenv("ELIMU_AUTOMATION_POLL_SECONDS", "15")))
-    logger.info("Elimu automation dispatcher started | interval=%ss", interval)
+    interval = _worker_env_int("ELIMU_AUTOMATION_POLL_SECONDS", 15, 5, 300)
+    batch_size = _worker_env_int("ELIMU_AUTOMATION_BATCH_SIZE", 25, 1, 50)
+    logger.info(
+        "Elimu automation dispatcher started | interval=%ss batch=%s",
+        interval,
+        batch_size,
+    )
     while True:
         enabled = os.getenv("ELIMU_AUTOMATION_WORKER_ENABLED", "true").strip().casefold()
         if enabled == "true":
             try:
                 from backend.jumuiya.elimu.automation.worker import run_worker_cycle
 
-                result = run_worker_cycle(batch_size=25)
+                result = run_worker_cycle(batch_size=batch_size)
                 if result.get("claimed"):
                     logger.info(
                         "Elimu automation cycle | examined=%s claimed=%s",
