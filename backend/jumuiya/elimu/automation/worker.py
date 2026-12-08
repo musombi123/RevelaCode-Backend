@@ -6,14 +6,16 @@ handlers remain in needs_review until their real domain integrations exist.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 
 from bson import ObjectId
+from pymongo.errors import DuplicateKeyError
 
 from backend.jumuiya.core.database import collection
 from backend.jumuiya.core.errors import APIError
 from backend.jumuiya.elimu.permissions import MEMBERS, authorize
-from backend.jumuiya.notifications.services import notify
+from backend.jumuiya.notifications.models import notification_document
 
 from . import jobs
 from .constants import JOBS, RULES
@@ -58,6 +60,46 @@ def _review(school_id, job_id, token, reason, *, rule_id=None, action=None):
     return updated
 
 
+def _persist_alert_once(user_id, school_id, job_id, title, message, severity):
+    """Atomically upsert one notification per automation job and recipient."""
+    stable_key = sha256(
+        f"{school_id}:{job_id}:{user_id}".encode("utf-8")
+    ).hexdigest()
+    notification_id = ObjectId(stable_key[:24])
+    document = notification_document(user_id, {
+        "title": title,
+        "message": message,
+        "type": severity,
+        "data": {
+            "source": "elimu_automation",
+            "school_id": str(school_id),
+            "automation_job_id": str(job_id),
+            "idempotency_key": stable_key,
+        },
+    })
+    document["_id"] = notification_id
+    try:
+        result = collection("jumuiya_notifications").update_one(
+            {"_id": notification_id},
+            {"$setOnInsert": document},
+            upsert=True,
+        )
+        return bool(
+            getattr(result, "upserted_id", None)
+            or getattr(result, "matched_count", 0)
+        )
+    except DuplicateKeyError:
+        # Concurrent upserts can race on Mongo's unique _id index. The
+        # winner's persisted record is the idempotent success for this job.
+        existing = collection("jumuiya_notifications").find_one({
+            "_id": notification_id,
+            "user_id": str(user_id),
+        })
+        if existing:
+            return True
+        raise
+
+
 def _execute_create_alert(school_id, actor_id, payload, job_id):
     """Persist idempotent in-app alerts only for active members of this school."""
     title = str(payload.get("title") or "").strip()[:160]
@@ -90,23 +132,10 @@ def _execute_create_alert(school_id, actor_id, payload, job_id):
 
     delivered = []
     for user_id in recipients:
-        existing = collection("jumuiya_notifications").find_one({
-            "user_id": user_id,
-            "data.automation_job_id": str(job_id),
-        })
-        if not existing:
-            record = notify(user_id, {
-                "title": title,
-                "message": message,
-                "type": severity,
-                "data": {
-                    "source": "elimu_automation",
-                    "school_id": str(school_id),
-                    "automation_job_id": str(job_id),
-                },
-            })
-            if not record:
-                raise RuntimeError("The school alert could not be persisted.")
+        if not _persist_alert_once(
+            user_id, school_id, job_id, title, message, severity
+        ):
+            raise RuntimeError("The school alert could not be persisted.")
         delivered.append(user_id)
 
     return {
