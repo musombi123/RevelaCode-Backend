@@ -840,16 +840,9 @@ def recover_stale_jobs(
         "school_id": str(school_id),
         "status": JOB_RUNNING,
         "$or": [
-            {
-                "locked_until": {
-                    "$lte": timestamp,
-                }
-            },
-            {
-                "started_at": {
-                    "$lte": cutoff,
-                }
-            },
+            {"locked_until": {"$lte": timestamp}},
+            {"locked_until": {"$exists": False}, "started_at": {"$lte": cutoff}},
+            {"locked_until": None, "started_at": {"$lte": cutoff}},
         ],
     }
 
