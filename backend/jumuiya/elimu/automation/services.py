@@ -1016,10 +1016,12 @@ def retry_job(
         {
             "school_id": school_id,
             "_id": _oid(job_id),
+            "status": {"$in": [jobs.JOB_FAILED, jobs.JOB_CANCELLED]},
         },
         {
             "$set": {
                 "status": jobs.JOB_RETRYING,
+                "attempt": 0,
                 "next_retry_at": timestamp,
                 "updated_at": timestamp,
                 "error": None,
