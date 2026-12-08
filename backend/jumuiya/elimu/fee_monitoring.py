@@ -30,6 +30,14 @@ def _text(value, limit=200):
     return str(value or "").strip()[:limit]
 
 
+def _money(value):
+    try:
+        number = float(value or 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+    return max(0.0, number) if number == number and number not in (float("inf"), float("-inf")) else 0.0
+
+
 def _due_date(value):
     if isinstance(value, datetime):
         return value.date()
@@ -109,14 +117,11 @@ def run_fee_monitoring_cycle(today=None):
                 )
                 if not belongs:
                     continue
-                amount = max(0.0, float(fee.get("amount") or 0))
+                amount = _money(fee.get("amount"))
                 paid_raw = fee.get("amount_paid")
                 if paid_raw is None:
                     paid_raw = fee.get("paid_amount")
-                try:
-                    paid = min(amount, max(0.0, float(paid_raw or 0)))
-                except (TypeError, ValueError):
-                    paid = 0.0
+                paid = min(amount, _money(paid_raw))
                 if amount - paid <= 0:
                     continue
                 due = _due_date(fee.get("due_date"))
