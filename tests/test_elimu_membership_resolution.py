@@ -144,3 +144,43 @@ def test_valid_active_school_membership_is_preserved(monkeypatch):
 
     assert member["school_id"] == "muiya-school-id"
     assert member["role"] == "teacher"
+
+
+def test_platform_super_admin_without_selected_school_uses_real_membership(monkeypatch):
+    _install_collections(
+        monkeypatch,
+        schools=[],
+        members=[
+            {
+                "_id": "principal-membership",
+                "user_id": "admin-1",
+                "school_id": "jumuiya-academy",
+                "role": "principal",
+                "status": "active",
+            }
+        ],
+    )
+    monkeypatch.setattr(permissions, "is_platform_super_admin", lambda: True)
+    monkeypatch.setattr(permissions, "current_user_id", lambda: "admin-1")
+
+    member = permissions.authorize("admin-1", "staff.view")
+
+    assert member["school_id"] == "jumuiya-academy"
+    assert member["role"] == permissions.ROLE_PRINCIPAL
+    assert member.get("is_platform_admin") is not True
+
+
+def test_platform_super_admin_with_explicit_school_gets_tenant_scoped_admin_context(monkeypatch):
+    _install_collections(monkeypatch, schools=[], members=[])
+    monkeypatch.setattr(permissions, "is_platform_super_admin", lambda: True)
+    monkeypatch.setattr(permissions, "current_user_id", lambda: "admin-1")
+
+    member = permissions.authorize(
+        "admin-1",
+        "staff.view",
+        "selected-school",
+    )
+
+    assert member["school_id"] == "selected-school"
+    assert member["role"] == permissions.ROLE_OWNER
+    assert member["is_platform_admin"] is True

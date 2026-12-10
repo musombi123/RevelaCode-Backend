@@ -1052,8 +1052,17 @@ def _platform_super_admin_membership(user_id: Any, school_id: Any = None) -> dic
     if not current_id or current_id != requested_id:
         return None
 
+    # A platform-admin identity is not itself a school context. When no
+    # tenant is explicitly selected, allow normal membership resolution to
+    # return the user's real school role and school_id. Returning a synthetic
+    # owner membership with school_id=None here breaks services that require
+    # a tenant scope (notably the Staff & Access directory and invitations).
+    # Explicitly selected school contexts remain platform-admin scoped.
+    if school_id is None or not _normalize_school_id(school_id):
+        return None
+
     return {
-        "school_id": _normalize_school_id(school_id) if school_id is not None else None,
+        "school_id": _normalize_school_id(school_id),
         "user_id": current_id,
         "role": ROLE_OWNER,
         "status": "active",
