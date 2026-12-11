@@ -869,31 +869,6 @@ def mark_alert_read(
 
 
 # ============================================================
-# WEATHER
-# ============================================================
-
-@shamba_bp.get(
-    "/farms/<farm_id>/weather"
-)
-@require_authenticated
-@require_farm_rights_review
-def get_farm_weather(farm_id):
-    """
-    Return the weather snapshot associated with the farm.
-
-    Actual external weather synchronization can be connected
-    later without changing the frontend contract.
-    """
-
-    return ok(
-        services.get_weather(
-            current_user_id(),
-            farm_id,
-        )
-    )
-
-
-# ============================================================
 # MARKET INTELLIGENCE
 # ============================================================
 
@@ -1033,6 +1008,7 @@ def get_dashboard():
 
 @shamba_bp.get("/farms/<farm_id>/weather")
 @require_authenticated
+@require_farm_rights_review
 def get_live_farm_weather(farm_id):
     """Return live current conditions and a seven-day forecast.
 
