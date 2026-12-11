@@ -538,6 +538,46 @@ def get_shamba_context(
         if crops_by_farm:
             context["crops"] = crops_by_farm
 
+        # Crop stage evidence and scheduled work are part of the farmer's
+        # operational history. Only metadata is passed here; the image bytes
+        # remain behind the authenticated Shamba media endpoint.
+        journeys_by_crop = {}
+        tasks_by_crop = {}
+        for farm in farms:
+            if not isinstance(farm, dict):
+                continue
+            farm_id = farm.get("id")
+            if not farm_id:
+                continue
+            for crop in crops_by_farm.get(str(farm_id), []):
+                crop_id = crop.get("id") or crop.get("_id")
+                if not crop_id:
+                    continue
+                journey, _ = optional_service(
+                    shamba_services,
+                    "list_crop_journey_records",
+                    user_id,
+                    farm_id,
+                    crop_id,
+                )
+                tasks, _ = optional_service(
+                    shamba_services,
+                    "list_crop_journey_tasks",
+                    user_id,
+                    farm_id,
+                    crop_id,
+                )
+                key = str(farm_id) + ":" + str(crop_id)
+                if isinstance(journey, list) and journey:
+                    journeys_by_crop[key] = journey[:50]
+                if isinstance(tasks, list) and tasks:
+                    tasks_by_crop[key] = tasks[:50]
+
+        if journeys_by_crop:
+            context["crop_stage_history"] = journeys_by_crop
+        if tasks_by_crop:
+            context["crop_tasks"] = tasks_by_crop
+
     return context
 
 
