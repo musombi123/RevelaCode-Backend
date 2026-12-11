@@ -1129,8 +1129,15 @@ def get_market(
     kamis_source = sources.get("kamis") or {}
     raw_observations = (snapshot.get("raw") or {}).get("kamis") or []
 
-    county = str(farm.get("county") or "").strip()
-    town = str(farm.get("town") or farm.get("location") or "").strip()
+    farmer_profile = get_farmer(user_id) or {}
+    county = str(farm.get("county") or farmer_profile.get("county") or "").strip()
+    town = str(
+        farm.get("town")
+        or farmer_profile.get("town")
+        or farm.get("location")
+        or farmer_profile.get("location")
+        or ""
+    ).strip()
     local_observations = []
     for item in raw_observations:
         if not isinstance(item, dict):
