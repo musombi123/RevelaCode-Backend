@@ -202,6 +202,12 @@ def register_jumuiya(app):
     )
 
     app.register_blueprint(
+        calendar_bp,
+        url_prefix="/api/jumuiya/calendar",
+    )
+    logger.info("RevelaCode Calendar registered at /api/jumuiya/calendar")
+
+    app.register_blueprint(
         offline_sync_bp,
         url_prefix="/api/jumuiya/sync",
     )
