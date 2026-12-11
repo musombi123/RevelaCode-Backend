@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from io import BytesIO
+from datetime import datetime, timezone
 
 from bson import ObjectId
 from bson.errors import InvalidId
@@ -41,6 +42,179 @@ shamba_bp = Blueprint(
     __name__,
 )
 shamba_bp.register_blueprint(shamba_trust_bp)
+
+CROP_JOURNEY_BUCKET = "jumuiya_shamba_crop_media"
+CROP_JOURNEY_STAGES = {
+    "land_clearing", "ploughing", "harrowing", "planting", "germination",
+    "weeding", "fertilising", "pest_monitoring", "disease_monitoring",
+    "flowering", "fruiting", "maturity", "harvesting", "post_harvest",
+}
+CROP_TASK_STATUSES = {"pending", "in_progress", "completed", "cancelled"}
+
+
+def _journey_crop_or_404(user_id, farm_id, crop_id):
+    services.get_farm(user_id, farm_id)
+    crops = services.list_crops(user_id, farm_id)
+    crop = next((item for item in crops if str(item.get("id") or item.get("_id")) == str(crop_id)), None)
+    if not crop:
+        raise APIError("Crop not found in this farm.", 404, "crop_not_found")
+    return crop
+
+
+def _journey_collection(name):
+    return get_db()[name]
+
+
+@shamba_bp.get("/farms/<farm_id>/crops/<crop_id>/journey")
+@require_authenticated
+@require_farm_rights_review
+def get_crop_journey(farm_id, crop_id):
+    user_id = str(current_user_id())
+    crop = _journey_crop_or_404(user_id, farm_id, crop_id)
+    stages = list(_journey_collection("jumuiya_shamba_crop_journey").find({
+        "owner_user_id": user_id, "farm_id": str(farm_id), "crop_id": str(crop_id),
+    }).sort("recorded_at", -1).limit(200))
+    tasks = list(_journey_collection("jumuiya_shamba_crop_tasks").find({
+        "owner_user_id": user_id, "farm_id": str(farm_id), "crop_id": str(crop_id),
+    }).sort("created_at", -1).limit(200))
+    return ok({"crop": crop, "stages": services.serialise_many(stages), "tasks": services.serialise_many(tasks)})
+
+
+@shamba_bp.post("/farms/<farm_id>/crops/<crop_id>/journey/photos")
+@require_authenticated
+@require_farm_rights_review
+def upload_crop_stage_photo(farm_id, crop_id):
+    user_id = str(current_user_id())
+    crop = _journey_crop_or_404(user_id, farm_id, crop_id)
+    uploaded = request.files.get("file")
+    if not uploaded or not uploaded.filename:
+        raise APIError("Choose a crop-stage photo to upload.", 400, "crop_photo_required")
+    filename = secure_filename(uploaded.filename)
+    extension = "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+    allowed = {
+        ".jpg": ("image/jpeg", b"\\xff\\xd8\\xff"),
+        ".jpeg": ("image/jpeg", b"\\xff\\xd8\\xff"),
+        ".png": ("image/png", b"\\x89PNG\\r\\n\\x1a\\n"),
+        ".webp": ("image/webp", b"RIFF"),
+    }.get(extension)
+    if not allowed:
+        raise APIError("Crop photos must be JPG, PNG or WebP.", 415, "crop_photo_type_invalid")
+    content = uploaded.stream.read(10 * 1024 * 1024 + 1)
+    if not content or len(content) > 10 * 1024 * 1024:
+        raise APIError("Crop photos must be between 1 byte and 10 MB.", 413, "crop_photo_size_invalid")
+    content_type, signature = allowed
+    if not content.startswith(signature):
+        raise APIError("The uploaded content does not match the selected image type.", 415, "crop_photo_invalid")
+    stage = str(request.form.get("stage") or "").strip().lower()
+    if stage not in CROP_JOURNEY_STAGES:
+        raise APIError("Select a valid crop growth stage.", 422, "crop_stage_invalid")
+    recorded_date = str(request.form.get("recorded_date") or "").strip()
+    try:
+        recorded_at = datetime.fromisoformat(recorded_date.replace("Z", "+00:00")) if recorded_date else datetime.now(timezone.utc)
+    except ValueError:
+        raise APIError("Enter a valid observation date.", 422, "crop_stage_date_invalid")
+    if recorded_at.tzinfo is None:
+        recorded_at = recorded_at.replace(tzinfo=timezone.utc)
+    notes = str(request.form.get("notes") or "").strip()[:2000]
+    bucket = GridFSBucket(get_db(), bucket_name=CROP_JOURNEY_BUCKET)
+    file_id = bucket.upload_from_stream(filename, BytesIO(content), metadata={
+        "owner_user_id": user_id, "farm_id": str(farm_id), "crop_id": str(crop_id),
+        "purpose": "shamba_crop_stage", "stage": stage, "content_type": content_type,
+    })
+    document = {
+        "owner_user_id": user_id, "farm_id": str(farm_id), "crop_id": str(crop_id),
+        "crop_name": crop.get("name") or crop.get("crop_name") or "Crop",
+        "stage": stage, "recorded_at": recorded_at, "notes": notes,
+        "photo_file_id": str(file_id), "photo_filename": filename,
+        "content_type": content_type, "created_at": datetime.now(timezone.utc),
+        "ai_review_status": "pending", "ai_observation": None,
+    }
+    result = _journey_collection("jumuiya_shamba_crop_journey").insert_one(document)
+    document["_id"] = result.inserted_id
+    return created(services.serialise(document), "Crop stage photo and observation saved.")
+
+
+@shamba_bp.get("/farms/<farm_id>/crops/<crop_id>/journey/photos/<file_id>")
+@require_authenticated
+@require_farm_rights_review
+def get_crop_stage_photo(farm_id, crop_id, file_id):
+    user_id = str(current_user_id())
+    _journey_crop_or_404(user_id, farm_id, crop_id)
+    try:
+        target_id = ObjectId(str(file_id))
+    except (InvalidId, TypeError, ValueError):
+        raise APIError("Invalid crop photo identifier.", 400, "crop_photo_id_invalid")
+    metadata = get_db()[f"{CROP_JOURNEY_BUCKET}.files"].find_one({
+        "_id": target_id, "metadata.owner_user_id": user_id,
+        "metadata.farm_id": str(farm_id), "metadata.crop_id": str(crop_id),
+        "metadata.purpose": "shamba_crop_stage",
+    })
+    if not metadata:
+        raise APIError("Crop photo not found.", 404, "crop_photo_not_found")
+    stream = GridFSBucket(get_db(), bucket_name=CROP_JOURNEY_BUCKET).open_download_stream(target_id)
+    content_type = (metadata.get("metadata") or {}).get("content_type") or "application/octet-stream"
+    return send_file(BytesIO(stream.read()), mimetype=content_type, as_attachment=False,
+                     download_name=secure_filename(metadata.get("filename") or "crop-stage-photo"), max_age=0)
+
+
+@shamba_bp.post("/farms/<farm_id>/crops/<crop_id>/journey/tasks")
+@require_authenticated
+@require_farm_rights_review
+def create_crop_task(farm_id, crop_id):
+    user_id = str(current_user_id())
+    crop = _journey_crop_or_404(user_id, farm_id, crop_id)
+    data = body()
+    title = str(data.get("title") or "").strip()[:160]
+    stage = str(data.get("stage") or "").strip().lower()
+    if not title:
+        raise APIError("Task title is required.", 422, "crop_task_title_required")
+    if stage and stage not in CROP_JOURNEY_STAGES:
+        raise APIError("Select a valid crop stage.", 422, "crop_stage_invalid")
+    due_date = str(data.get("due_date") or "").strip()
+    if due_date:
+        try:
+            datetime.fromisoformat(due_date.replace("Z", "+00:00"))
+        except ValueError:
+            raise APIError("Enter a valid task due date.", 422, "crop_task_date_invalid")
+    priority = str(data.get("priority") or "normal").lower()
+    if priority not in {"low", "normal", "high", "urgent"}:
+        priority = "normal"
+    now = datetime.now(timezone.utc)
+    document = {
+        "owner_user_id": user_id, "farm_id": str(farm_id), "crop_id": str(crop_id),
+        "crop_name": crop.get("name") or crop.get("crop_name") or "Crop",
+        "title": title, "stage": stage, "description": str(data.get("description") or "").strip()[:1200],
+        "due_date": due_date or None, "priority": priority, "status": "pending",
+        "created_at": now, "updated_at": now,
+    }
+    result = _journey_collection("jumuiya_shamba_crop_tasks").insert_one(document)
+    document["_id"] = result.inserted_id
+    return created(services.serialise(document), "Crop task saved.")
+
+
+@shamba_bp.patch("/farms/<farm_id>/crops/<crop_id>/journey/tasks/<task_id>")
+@require_authenticated
+@require_farm_rights_review
+def update_crop_task(farm_id, crop_id, task_id):
+    user_id = str(current_user_id())
+    _journey_crop_or_404(user_id, farm_id, crop_id)
+    try:
+        target_id = ObjectId(str(task_id))
+    except (InvalidId, TypeError, ValueError):
+        raise APIError("Invalid task identifier.", 400, "crop_task_id_invalid")
+    data = body()
+    status = str(data.get("status") or "").strip().lower()
+    if status not in CROP_TASK_STATUSES:
+        raise APIError("Select a valid task status.", 422, "crop_task_status_invalid")
+    updated = _journey_collection("jumuiya_shamba_crop_tasks").find_one_and_update(
+        {"_id": target_id, "owner_user_id": user_id, "farm_id": str(farm_id), "crop_id": str(crop_id)},
+        {"$set": {"status": status, "updated_at": datetime.now(timezone.utc)}},
+        return_document=True,
+    )
+    if not updated:
+        raise APIError("Crop task not found.", 404, "crop_task_not_found")
+    return ok(services.serialise(updated), "Crop task status updated.")
+
 
 
 # ============================================================
@@ -949,12 +1123,19 @@ def get_ai_context(farm_id):
         - intelligence
     """
 
-    return ok(
-        services.get_ai_context(
-            current_user_id(),
-            farm_id,
-        )
-    )
+    user_id = str(current_user_id())
+    context = services.get_ai_context(user_id, farm_id)
+    context["crop_journeys"] = services.serialise_many(list(
+        get_db()["jumuiya_shamba_crop_journey"].find({
+            "owner_user_id": user_id, "farm_id": str(farm_id),
+        }).sort("recorded_at", -1).limit(100)
+    ))
+    context["crop_tasks"] = services.serialise_many(list(
+        get_db()["jumuiya_shamba_crop_tasks"].find({
+            "owner_user_id": user_id, "farm_id": str(farm_id),
+        }).sort("created_at", -1).limit(100)
+    ))
+    return ok(context)
 
 
 # ============================================================
