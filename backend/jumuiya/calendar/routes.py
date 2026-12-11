@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from bson import ObjectId
 from bson.errors import InvalidId
 from flask import Blueprint, request
@@ -9,6 +9,7 @@ from backend.jumuiya.core.database import collection
 from backend.jumuiya.core.errors import APIError
 from backend.jumuiya.core.permissions import require_authenticated, current_user_id
 from backend.jumuiya.core.responses import ok
+from backend.jumuiya.notifications.services import notify
 
 calendar_bp = Blueprint("jumuiya_calendar", __name__)
 
@@ -105,10 +106,37 @@ def _owned_event(user_id, event_id):
     return event
 
 
+def _dispatch_due_reminders(user_id):
+    """Create each due in-app reminder once when the owner opens the calendar."""
+    now = datetime.now(timezone.utc)
+    candidates = collection("jumuiya_calendar_events").find({
+        "user_id": str(user_id),
+        "status": "scheduled",
+        "start_at": {"$gte": now, "$lte": now + timedelta(days=1)},
+        "reminder_minutes": {"$gt": 0},
+        "reminder_sent_at": {"$exists": False},
+    }).limit(100)
+    for event in candidates:
+        reminder_at = event["start_at"] - timedelta(minutes=int(event.get("reminder_minutes") or 0))
+        if reminder_at > now:
+            continue
+        event_id = str(event.get("_id") or "")
+        notify(user_id, {
+            "title": "Upcoming: " + str(event.get("title") or "Calendar event"),
+            "message": "Your event starts at " + event["start_at"].astimezone(timezone.utc).isoformat().replace("+00:00", "Z") + ".",
+            "type": "calendar_reminder",
+            "data": {"calendar_event_id": event_id, "category": event.get("category", "personal")},
+        })
+        collection("jumuiya_calendar_events").update_one(
+            {"_id": event["_id"], "user_id": str(user_id), "reminder_sent_at": {"$exists": False}},
+            {"$set": {"reminder_sent_at": now}},
+        )
+
 @calendar_bp.get("/events")
 @require_authenticated
 def list_events():
     user_id = current_user_id()
+    _dispatch_due_reminders(user_id)
     query = {"user_id": str(user_id)}
     start_raw = request.args.get("from")
     end_raw = request.args.get("to")
