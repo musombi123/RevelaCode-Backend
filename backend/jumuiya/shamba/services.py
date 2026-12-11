@@ -2935,3 +2935,27 @@ def create_soil_test(user_id: str, farm_id: str, payload: dict) -> dict:
         "method": document["method"],
     })
     return serialise(saved)
+
+
+# ============================================================
+# CROP JOURNEY RECORDS FOR REVELAAI CONTEXT
+# ============================================================
+
+def list_crop_journey_records(user_id: str, farm_id: str, crop_id: str | None = None) -> list[dict]:
+    """Return only the authenticated owner's crop-stage observations."""
+    get_farm(user_id, farm_id)
+    query = {"owner_user_id": str(user_id), "farm_id": str(farm_id)}
+    if crop_id:
+        query["crop_id"] = str(crop_id)
+    records = list(_collection("jumuiya_shamba_crop_journey").find(query).sort("recorded_at", -1).limit(100))
+    return serialise_many(records)
+
+
+def list_crop_journey_tasks(user_id: str, farm_id: str, crop_id: str | None = None) -> list[dict]:
+    """Return only the authenticated owner's crop tasks."""
+    get_farm(user_id, farm_id)
+    query = {"owner_user_id": str(user_id), "farm_id": str(farm_id)}
+    if crop_id:
+        query["crop_id"] = str(crop_id)
+    records = list(_collection("jumuiya_shamba_crop_tasks").find(query).sort("created_at", -1).limit(100))
+    return serialise_many(records)
