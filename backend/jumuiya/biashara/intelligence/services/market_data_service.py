@@ -450,7 +450,12 @@ def parse_kamis(html: str) -> list[dict]:
                 "supply_volume": parse_float(
                     record.get("supply volume")
                 ),
-                "unit": "KES",
+                "currency": "KES",
+                "unit": first_nonempty([
+                    record.get("unit"),
+                    record.get("price unit"),
+                    record.get("quantity unit"),
+                ]) or None,
                 "observed_date": parse_date(
                     record.get("date")
                 ),
