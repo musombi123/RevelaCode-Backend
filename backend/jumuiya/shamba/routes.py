@@ -180,11 +180,24 @@ def create_crop_task(farm_id, crop_id):
     if priority not in {"low", "normal", "high", "urgent"}:
         priority = "normal"
     now = datetime.now(timezone.utc)
+    calendar_event_id = None
+    if due_date:
+        # Shamba task dates are interpreted in East Africa Time (Kenya).
+        start_at = datetime.fromisoformat(due_date + "T08:00:00+03:00").astimezone(timezone.utc)
+        end_at = start_at.replace(minute=30)
+        calendar_event = {
+            "user_id": user_id, "title": title, "description": str(data.get("description") or "").strip()[:1200],
+            "category": "shamba", "start_at": start_at, "end_at": end_at,
+            "all_day": False, "location": str(data.get("farm_location") or "")[:240],
+            "reminder_minutes": 60, "status": "scheduled", "created_at": now, "updated_at": now,
+        }
+        calendar_event_id = str(collection("jumuiya_calendar_events").insert_one(calendar_event).inserted_id)
     document = {
         "owner_user_id": user_id, "farm_id": str(farm_id), "crop_id": str(crop_id),
         "crop_name": crop.get("name") or crop.get("crop_name") or "Crop",
         "title": title, "stage": stage, "description": str(data.get("description") or "").strip()[:1200],
         "due_date": due_date or None, "priority": priority, "status": "pending",
+        "calendar_event_id": calendar_event_id,
         "created_at": now, "updated_at": now,
     }
     result = _journey_collection("jumuiya_shamba_crop_tasks").insert_one(document)
@@ -213,6 +226,17 @@ def update_crop_task(farm_id, crop_id, task_id):
     )
     if not updated:
         raise APIError("Crop task not found.", 404, "crop_task_not_found")
+    calendar_event_id = updated.get("calendar_event_id")
+    if calendar_event_id:
+        try:
+            event_id = ObjectId(str(calendar_event_id))
+            collection("jumuiya_calendar_events").update_one(
+                {"_id": event_id, "user_id": user_id},
+                {"$set": {"status": "completed" if status == "completed" else "cancelled" if status == "cancelled" else "scheduled",
+                          "updated_at": datetime.now(timezone.utc)}},
+            )
+        except (InvalidId, TypeError, ValueError):
+            pass
     return ok(services.serialise(updated), "Crop task status updated.")
 
 
