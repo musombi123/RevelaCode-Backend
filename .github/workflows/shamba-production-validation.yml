@@ -36,4 +36,5 @@ jobs:
       - name: Test weather and official KAMIS parsing
         env:
           PYTHONPATH: .
+          MONGO_URI: mongodb://localhost:27017/revelacode
         run: python -m pytest -q tests/test_shamba_weather_service.py tests/test_shamba_market_data_service.py tests/test_shamba_crop_journey.py
