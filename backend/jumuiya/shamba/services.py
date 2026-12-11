@@ -163,10 +163,20 @@ def _owner_filter(user_id: str) -> dict:
 
 
 def _farm_filter(user_id: str, farm_id: str) -> dict:
+    owner_id = str(user_id)
     return {
-        "owner_user_id": str(user_id),
-        "_id": object_id(farm_id),
-        "status": {"$ne": "deleted"},
+        "$and": [
+            {
+                "$or": [
+                    {"owner_user_id": owner_id},
+                    {"user_id": owner_id},
+                    {"farmer_user_id": owner_id},
+                    {"created_by_user_id": owner_id},
+                ]
+            },
+            {"_id": object_id(farm_id)},
+            {"status": {"$ne": "deleted"}},
+        ]
     }
 
 
@@ -501,12 +511,22 @@ def create_farm(user_id: str, payload: dict) -> dict:
 
 
 def list_farms(user_id: str) -> list[dict]:
+    owner_id = str(user_id)
     farms = list(
         _collection(FARMS)
         .find(
             {
-                "owner_user_id": str(user_id),
-                "status": {"$ne": "deleted"},
+                "$and": [
+                    {
+                        "$or": [
+                            {"owner_user_id": owner_id},
+                            {"user_id": owner_id},
+                            {"farmer_user_id": owner_id},
+                            {"created_by_user_id": owner_id},
+                        ]
+                    },
+                    {"status": {"$ne": "deleted"}},
+                ]
             }
         )
         .sort("created_at", -1)
