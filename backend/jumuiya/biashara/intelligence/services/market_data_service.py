@@ -42,7 +42,7 @@ CACHE_FILE = DATA_DIR / "market_signals.json"
 
 KAMIS_URL = os.getenv(
     "JUMUIYA_KAMIS_URL",
-    "https://kamis.kilimo.go.ke/site/market",
+    "https://kamis.kilimo.go.ke/index.php/site/market?per_page=3000",
 )
 
 KAMIS_SEARCH_URL = os.getenv(
@@ -298,6 +298,18 @@ def parse_float(value: Any) -> float | None:
         return None
 
 
+def parse_price_unit(*values: Any) -> str | None:
+    """Extract the unit printed alongside a KAMIS wholesale/retail quote."""
+    for value in values:
+        text = normalize_text(value)
+        if not text:
+            continue
+        match = re.search(r"/\\s*([A-Za-z0-9][A-Za-z0-9 ._-]*)\\s*$", text)
+        if match:
+            return normalize_text(match.group(1))
+    return None
+
+
 def parse_date(value: Any) -> str | None:
     """Normalize common numeric date formats to YYYY-MM-DD."""
     text = normalize_text(value)
@@ -455,6 +467,7 @@ def parse_kamis(html: str) -> list[dict]:
                     record.get("unit"),
                     record.get("price unit"),
                     record.get("quantity unit"),
+                    parse_price_unit(record.get("retail"), record.get("wholesale")),
                 ]) or None,
                 "observed_date": parse_date(
                     record.get("date")
