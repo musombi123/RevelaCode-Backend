@@ -876,8 +876,6 @@ def mark_alert_read(
     "/farms/<farm_id>/market"
 )
 @require_authenticated
-@require_farm_rights_review
-@require_revenue_entitlement("shamba", "advanced_analytics")
 def get_farm_market(farm_id):
     """
     Return market intelligence associated with the farm.
@@ -1008,7 +1006,6 @@ def get_dashboard():
 
 @shamba_bp.get("/farms/<farm_id>/weather")
 @require_authenticated
-@require_farm_rights_review
 def get_live_farm_weather(farm_id):
     """Return live current conditions and a seven-day forecast.
 
