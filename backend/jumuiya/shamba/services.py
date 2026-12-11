@@ -1156,7 +1156,7 @@ def get_market(
                 "retail_price": item.get("retail_price"),
                 "wholesale_price": item.get("wholesale_price"),
                 "currency": "KES",
-                "price_unit": "KAMIS reported price",
+                "price_unit": item.get("unit") or "Unit not supplied",
                 "grade": item.get("grade") or None,
                 "supply_volume": item.get("supply_volume"),
                 "observed_date": item.get("observed_date"),
