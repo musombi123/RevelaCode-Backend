@@ -1018,6 +1018,10 @@ def get_live_farm_weather(farm_id):
     are used for geocoding when coordinates are not available.
     """
     farm = services.get_farm(current_user_id(), farm_id)
+    farmer_profile = services.get_farmer(current_user_id()) or {}
+    # Farm-specific values take precedence; the authenticated farmer's
+    # saved locality is a safe fallback for weather geocoding.
+    farm = {**farmer_profile, **farm}
     force_refresh = request.args.get("refresh", "").strip().lower() in {
         "1", "true", "yes",
     }
