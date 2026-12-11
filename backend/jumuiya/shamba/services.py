@@ -1172,7 +1172,7 @@ def get_market(
             "retail_price": item.get("average_retail_price"),
             "wholesale_price": item.get("average_wholesale_price"),
             "currency": "KES",
-            "price_unit": "KAMIS national average",
+            "price_unit": item.get("unit") or "Unit not supplied",
             "markets_covered": item.get("markets_covered"),
             "counties_covered": item.get("counties_covered"),
             "observed_date": item.get("latest_observation_date"),
