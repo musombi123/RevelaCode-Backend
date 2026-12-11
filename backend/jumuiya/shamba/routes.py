@@ -881,10 +881,14 @@ def get_farm_market(farm_id):
     Return market intelligence associated with the farm.
     """
 
+    force_refresh = request.args.get("refresh", "").strip().lower() in {
+        "1", "true", "yes",
+    }
     return ok(
         services.get_market(
             current_user_id(),
             farm_id,
+            refresh=force_refresh,
         )
     )
 
