@@ -30,7 +30,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install focused backend test dependencies
-        run: python -m pip install pytest requests certifi flask
+        run: python -m pip install pytest requests certifi flask pymongo
       - name: Compile production Shamba services
         run: python -m py_compile backend/jumuiya/shamba/routes.py backend/jumuiya/shamba/services.py backend/jumuiya/shamba/weather_service.py backend/ai_gateway/context.py backend/jumuiya/biashara/intelligence/services/market_data_service.py
       - name: Test weather and official KAMIS parsing
