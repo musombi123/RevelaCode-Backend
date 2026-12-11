@@ -1107,6 +1107,8 @@ def _normalise_market(
 def get_market(
     user_id: str,
     farm_id: str,
+    *,
+    refresh: bool = False,
 ) -> dict:
     farm = _collection(FARMS).find_one(
         _farm_filter(user_id, farm_id)
@@ -1122,7 +1124,7 @@ def get_market(
     # Shamba uses the shared Kenya Agricultural Market Information
     # System (KAMIS) feed. Farmer marketplace listings are not
     # benchmark market observations and must never be substituted.
-    snapshot = get_market_signals()
+    snapshot = get_market_signals(refresh=refresh)
     sources = snapshot.get("sources") or {}
     kamis_source = sources.get("kamis") or {}
     raw_observations = (snapshot.get("raw") or {}).get("kamis") or []
