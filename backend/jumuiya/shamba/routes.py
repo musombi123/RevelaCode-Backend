@@ -570,7 +570,6 @@ def add_soil_test(farm_id):
     "/farms/<farm_id>/activities"
 )
 @require_authenticated
-@require_farm_rights_review
 def get_activities(farm_id):
     return ok(
         services.list_activities(
@@ -609,7 +608,6 @@ def add_activity(farm_id):
     "/farms/<farm_id>/harvests"
 )
 @require_authenticated
-@require_farm_rights_review
 def get_harvests(farm_id):
     return ok(
         services.list_harvests(
