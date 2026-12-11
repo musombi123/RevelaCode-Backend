@@ -132,6 +132,17 @@ INDEX_DEFINITIONS = {
         ),
     ],
 
+    "jumuiya_calendar_events": [
+        (
+            [("user_id", ASCENDING), ("start_at", ASCENDING)],
+            {"name": "ix_calendar_user_start"},
+        ),
+        (
+            [("user_id", ASCENDING), ("category", ASCENDING), ("start_at", ASCENDING)],
+            {"name": "ix_calendar_user_category_start"},
+        ),
+    ],
+
     "jumuiya_business_website_inquiries": [
         (
             [
