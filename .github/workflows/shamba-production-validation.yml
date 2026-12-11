@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "backend/jumuiya/shamba/**"
+      - "backend/ai_gateway/context.py"
       - "backend/jumuiya/biashara/intelligence/services/market_data_service.py"
       - "tests/test_shamba_*.py"
       - ".github/workflows/shamba-production-validation.yml"
@@ -31,8 +32,8 @@ jobs:
       - name: Install focused backend test dependencies
         run: python -m pip install pytest requests certifi flask
       - name: Compile production Shamba services
-        run: python -m py_compile backend/jumuiya/shamba/routes.py backend/jumuiya/shamba/services.py backend/jumuiya/shamba/weather_service.py backend/jumuiya/biashara/intelligence/services/market_data_service.py
+        run: python -m py_compile backend/jumuiya/shamba/routes.py backend/jumuiya/shamba/services.py backend/jumuiya/shamba/weather_service.py backend/ai_gateway/context.py backend/jumuiya/biashara/intelligence/services/market_data_service.py
       - name: Test weather and official KAMIS parsing
         env:
           PYTHONPATH: .
-        run: python -m pytest -q tests/test_shamba_weather_service.py tests/test_shamba_market_data_service.py
+        run: python -m pytest -q tests/test_shamba_weather_service.py tests/test_shamba_market_data_service.py tests/test_shamba_crop_journey.py
