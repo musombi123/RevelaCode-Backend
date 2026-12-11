@@ -349,6 +349,15 @@ def register_jumuiya(app):
     # SHAMBA
     # =====================================================
 
+    collection("jumuiya_shamba_crop_journey").create_index(
+        [("owner_user_id", 1), ("farm_id", 1), ("crop_id", 1), ("recorded_at", -1)],
+        name="ix_shamba_crop_journey_owner_farm_crop_date",
+    )
+    collection("jumuiya_shamba_crop_tasks").create_index(
+        [("owner_user_id", 1), ("farm_id", 1), ("crop_id", 1), ("created_at", -1)],
+        name="ix_shamba_crop_tasks_owner_farm_crop_created",
+    )
+
     app.register_blueprint(
         shamba_bp,
         url_prefix="/api/jumuiya/shamba",
