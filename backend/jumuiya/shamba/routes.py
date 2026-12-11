@@ -22,6 +22,7 @@ from backend.jumuiya.core.errors import APIError
 from backend.jumuiya.core.health import database_health
 from backend.revenue.subscriptions import require_revenue_entitlement
 from backend.db import get_db
+from backend.jumuiya.core.database import collection
 from gridfs import GridFSBucket
 from werkzeug.utils import secure_filename
 
