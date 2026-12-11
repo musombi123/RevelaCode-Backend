@@ -304,7 +304,7 @@ def parse_price_unit(*values: Any) -> str | None:
         text = normalize_text(value)
         if not text:
             continue
-        match = re.search(r"/\\s*([A-Za-z0-9][A-Za-z0-9 ._-]*)\\s*$", text)
+        match = re.search(r"/\s*([A-Za-z0-9][A-Za-z0-9 ._-]*)\s*$", text)
         if match:
             return normalize_text(match.group(1))
     return None
