@@ -10,6 +10,7 @@ from pymongo import ReturnDocument
 from backend.jumuiya.core.database import collection
 from backend.jumuiya.core.errors import APIError
 from backend.jumuiya.core.audit import log_action
+from backend.jumuiya.biashara.intelligence.services.market_data_service import get_market_signals
 
 from backend.jumuiya.shamba.models import (
     farmer_document,
@@ -1118,15 +1119,81 @@ def get_market(
             "farm_not_found",
         )
 
-    market = _normalise_market(farm)
+    # Shamba uses the shared Kenya Agricultural Market Information
+    # System (KAMIS) feed. Farmer marketplace listings are not
+    # benchmark market observations and must never be substituted.
+    snapshot = get_market_signals()
+    sources = snapshot.get("sources") or {}
+    kamis_source = sources.get("kamis") or {}
+    raw_observations = (snapshot.get("raw") or {}).get("kamis") or []
+
+    county = str(farm.get("county") or "").strip()
+    town = str(farm.get("town") or farm.get("location") or "").strip()
+    local_observations = []
+    for item in raw_observations:
+        if not isinstance(item, dict):
+            continue
+        observed_county = str(item.get("county") or "").strip()
+        observed_market = str(item.get("market") or "").strip()
+        county_match = bool(county and observed_county and observed_county.casefold() == county.casefold())
+        town_match = bool(town and observed_market and town.casefold() == observed_market.casefold())
+        if county_match or town_match:
+            local_observations.append({
+                "crop_name": item.get("commodity"),
+                "commodity": item.get("commodity"),
+                "market": observed_market,
+                "county": observed_county,
+                "price": item.get("retail_price"),
+                "retail_price": item.get("retail_price"),
+                "wholesale_price": item.get("wholesale_price"),
+                "currency": "KES",
+                "price_unit": "KAMIS reported price",
+                "grade": item.get("grade") or None,
+                "supply_volume": item.get("supply_volume"),
+                "observed_date": item.get("observed_date"),
+                "source": "KAMIS",
+            })
+
+    national_signals = ((snapshot.get("signals") or {}).get("commodity_signals") or [])
+    national_market = [
+        {
+            "crop_name": item.get("commodity"),
+            "commodity": item.get("commodity"),
+            "price": item.get("average_retail_price"),
+            "retail_price": item.get("average_retail_price"),
+            "wholesale_price": item.get("average_wholesale_price"),
+            "currency": "KES",
+            "price_unit": "KAMIS national average",
+            "markets_covered": item.get("markets_covered"),
+            "counties_covered": item.get("counties_covered"),
+            "observed_date": item.get("latest_observation_date"),
+            "source": "KAMIS",
+        }
+        for item in national_signals
+        if isinstance(item, dict)
+    ]
 
     return serialise({
         "farm_id": str(farm["_id"]),
-        "market": market,
-        "available": bool(market),
-        "last_synced": farm.get("last_market_sync"),
+        "county": county,
+        "town": town,
+        "market": local_observations,
+        "national_market": national_market,
+        "available": bool(local_observations),
+        "national_available": bool(national_market),
+        "source": "Kenya Agricultural Market Information System (KAMIS)",
+        "source_status": kamis_source.get("status", "unavailable"),
+        "source_freshness": kamis_source.get("freshness"),
+        "source_url": kamis_source.get("source_url") or "https://kamis.kilimo.go.ke/site/market",
+        "source_updated_at": kamis_source.get("fetched_at") or snapshot.get("generated_at"),
+        "latest_observation_date": kamis_source.get("latest_observation_date"),
+        "last_synced": snapshot.get("generated_at"),
+        "message": (
+            "Verified KAMIS observations loaded."
+            if local_observations or national_market
+            else "KAMIS market observations are currently unavailable. No estimated or sample prices are being shown."
+        ),
     })
-
 
 # ============================================================
 # FARM HEALTH SCORING
