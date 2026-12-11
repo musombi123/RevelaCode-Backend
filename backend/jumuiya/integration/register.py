@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from backend.jumuiya.core.database import ensure_indexes
-from backend.jumuiya.core.errors import register_error_handlers\nfrom backend.jumuiya.calendar.routes import calendar_bp
+from backend.jumuiya.core.errors import register_error_handlers
+from backend.jumuiya.calendar.routes import calendar_bp
 
 from backend.jumuiya.integration.auth_bridge import (
     install_auth_bridge,
