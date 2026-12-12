@@ -135,6 +135,51 @@ def upload_crop_stage_photo(farm_id, crop_id):
     return created(services.serialise(document), "Crop stage photo and observation saved.")
 
 
+@shamba_bp.patch("/farms/<farm_id>/crops/<crop_id>/journey/stages/<record_id>/analysis")
+@require_authenticated
+@require_farm_rights_review
+def save_crop_stage_analysis(farm_id, crop_id, record_id):
+    """Persist a validated RevelaAI vision observation against its source photo."""
+    user_id = str(current_user_id())
+    _journey_crop_or_404(user_id, farm_id, crop_id)
+    try:
+        target_id = ObjectId(str(record_id))
+    except (InvalidId, TypeError, ValueError):
+        raise APIError("Invalid crop-stage record identifier.", 400, "crop_stage_record_id_invalid")
+    data = body()
+    analysis = data.get("analysis")
+    if not isinstance(analysis, dict):
+        raise APIError("A structured image analysis is required.", 422, "crop_stage_analysis_invalid")
+    analysis_type = str(data.get("analysis_type") or "crop_stage").strip().lower()
+    if analysis_type != "crop_stage":
+        raise APIError("Unsupported crop analysis type.", 422, "crop_stage_analysis_type_invalid")
+    summary = str(analysis.get("summary") or data.get("summary") or "").strip()[:4000]
+    if not summary:
+        raise APIError("The AI analysis did not contain a usable observation.", 422, "crop_stage_analysis_empty")
+    safe_analysis = {
+        "diagnostic_type": analysis_type,
+        "summary": summary,
+        "observations": [str(x)[:500] for x in analysis.get("observations", [])[:20] if isinstance(x, (str, int, float))] if isinstance(analysis.get("observations"), list) else [],
+        "visible_stage": str(analysis.get("visible_stage") or "")[:160],
+        "visible_stress": [str(x)[:400] for x in analysis.get("visible_stress", [])[:12] if isinstance(x, (str, int, float))] if isinstance(analysis.get("visible_stress"), list) else [],
+        "confidence": analysis.get("confidence") if isinstance(analysis.get("confidence"), dict) else {},
+        "recommendations": [str(x)[:500] for x in analysis.get("recommendations", [])[:12] if isinstance(x, (str, int, float))] if isinstance(analysis.get("recommendations"), list) else [],
+        "limitations": [str(x)[:500] for x in analysis.get("limitations", [])[:12] if isinstance(x, (str, int, float))] if isinstance(analysis.get("limitations"), list) else [],
+    }
+    now = datetime.now(timezone.utc)
+    updated = _journey_collection("jumuiya_shamba_crop_journey").find_one_and_update(
+        {"_id": target_id, "owner_user_id": user_id, "farm_id": str(farm_id), "crop_id": str(crop_id)},
+        {"$set": {"ai_review_status": "completed", "ai_analysis_type": analysis_type,
+                  "ai_observation": safe_analysis, "ai_provider": str(data.get("provider") or "RevelaAI")[:80],
+                  "ai_model": str(data.get("model") or "")[:120], "ai_analyzed_at": now,
+                  "updated_at": now}},
+        return_document=True,
+    )
+    if not updated:
+        raise APIError("Crop-stage record not found.", 404, "crop_stage_record_not_found")
+    return ok(services.serialise(updated), "RevelaAI crop-stage analysis saved to farm history.")
+
+
 @shamba_bp.get("/farms/<farm_id>/crops/<crop_id>/journey/photos/<file_id>")
 @require_authenticated
 @require_farm_rights_review
