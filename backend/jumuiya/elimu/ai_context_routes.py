@@ -76,7 +76,11 @@ def current_user_ai_context():
     timetable: list[dict] = []
     if role == "teacher":
         assignment_result = staff_services.list_assignments(uid, uid)
-        timetable_result = timetable_services.view_for_teacher(uid)
+        try:
+            timetable_result = timetable_services.view_for_teacher(uid)
+        except APIError as exc:
+            if exc.code != "permission_denied":
+                raise
         raw_assignments = assignment_result.get("assignments", []) if isinstance(assignment_result, dict) else []
         raw_timetable = timetable_result.get("entries", []) if isinstance(timetable_result, dict) else []
 
