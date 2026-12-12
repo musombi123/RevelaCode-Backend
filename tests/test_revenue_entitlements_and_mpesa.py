@@ -1235,6 +1235,21 @@ def test_paid_hub_plan_only_unlocks_included_features(
         ("shamba", "advanced_analytics"),
     ],
 )
+def test_shamba_crop_stage_analysis_is_core_free_entitlement(monkeypatch):
+    from backend.revenue import subscriptions
+
+    monkeypatch.setattr(subscriptions, "_active_subscription", lambda *_args: None)
+    monkeypatch.setattr(subscriptions.collection, "__call__", lambda *_args, **_kwargs: None, raising=False)
+    class EmptyCollection:
+        def find_one(self, *_args, **_kwargs):
+            return None
+    monkeypatch.setattr(subscriptions, "collection", lambda *_args, **_kwargs: EmptyCollection())
+    result = subscriptions.resolve_entitlement("farmer-1", "shamba", "crop_stage_analysis")
+    assert result["allowed"] is True
+    assert result["tier"] == "free"
+    assert result["feature"] == "crop_stage_analysis"
+
+
 def test_active_hub_trial_unlocks_all_hub_premium_features(monkeypatch, hub, feature):
     now = datetime(2026, 10, 24, tzinfo=timezone.utc)
     trial = {
