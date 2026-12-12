@@ -1227,14 +1227,6 @@ def test_paid_hub_plan_only_unlocks_included_features(
     assert result["tier"] == "paid"
 
 
-@pytest.mark.parametrize(
-    ("hub", "feature"),
-    [
-        ("biashara", "advanced_analytics"),
-        ("elimu", "automation"),
-        ("shamba", "advanced_analytics"),
-    ],
-)
 def test_shamba_crop_stage_analysis_is_core_free_entitlement(monkeypatch):
     from backend.revenue import subscriptions
 
@@ -1249,6 +1241,14 @@ def test_shamba_crop_stage_analysis_is_core_free_entitlement(monkeypatch):
     assert result["feature"] == "crop_stage_analysis"
 
 
+@pytest.mark.parametrize(
+    ("hub", "feature"),
+    [
+        ("biashara", "advanced_analytics"),
+        ("elimu", "automation"),
+        ("shamba", "advanced_analytics"),
+    ],
+)
 def test_active_hub_trial_unlocks_all_hub_premium_features(monkeypatch, hub, feature):
     now = datetime(2026, 10, 24, tzinfo=timezone.utc)
     trial = {
