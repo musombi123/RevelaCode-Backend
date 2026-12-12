@@ -1,6 +1,7 @@
 """Live weather integration for Shamba, backed by Open-Meteo (no API key required)."""
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from typing import Any
@@ -16,6 +17,34 @@ _REQUEST_TIMEOUT_SECONDS = 8
 
 _cache: dict[str, tuple[float, dict[str, Any]]] = {}
 _cache_lock = threading.Lock()
+
+logger = logging.getLogger(__name__)
+_RETRYABLE_STATUS_CODES = {408, 425, 429, 500, 502, 503, 504}
+_MAX_PROVIDER_ATTEMPTS = 3
+
+
+def _request_json(url: str, *, params: dict[str, Any]) -> dict[str, Any]:
+    """Fetch provider JSON with bounded retries for transient network/5xx failures."""
+    for attempt in range(_MAX_PROVIDER_ATTEMPTS):
+        try:
+            response = requests.get(
+                url,
+                params=params,
+                timeout=_REQUEST_TIMEOUT_SECONDS,
+                headers={"User-Agent": "RevelaCode-Shamba/1.0"},
+            )
+            response.raise_for_status()
+            return response.json()
+        except requests.HTTPError as exc:
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            if status not in _RETRYABLE_STATUS_CODES or attempt == _MAX_PROVIDER_ATTEMPTS - 1:
+                raise
+        except (requests.Timeout, requests.ConnectionError):
+            if attempt == _MAX_PROVIDER_ATTEMPTS - 1:
+                raise
+        if attempt < _MAX_PROVIDER_ATTEMPTS - 1:
+            time.sleep(0.25 * (attempt + 1))
+    raise RuntimeError("Weather provider request exhausted its retry attempts.")
 
 
 def _number(value: Any) -> float | None:
@@ -67,7 +96,7 @@ def _resolve_coordinates(farm: dict[str, Any]) -> tuple[float, float, str]:
     try:
         results = []
         for candidate in candidates:
-            response = requests.get(
+            payload = _request_json(
                 GEOCODING_URL,
                 params={
                     "name": candidate,
@@ -76,11 +105,8 @@ def _resolve_coordinates(farm: dict[str, Any]) -> tuple[float, float, str]:
                     "format": "json",
                     "countryCode": "KE",
                 },
-                timeout=_REQUEST_TIMEOUT_SECONDS,
-                headers={"User-Agent": "RevelaCode-Shamba/1.0"},
             )
-            response.raise_for_status()
-            results = response.json().get("results") or []
+            results = payload.get("results") or []
             kenya_results = [
                 item for item in results
                 if str(item.get("country_code") or "").upper() == "KE"
@@ -95,6 +121,7 @@ def _resolve_coordinates(farm: dict[str, Any]) -> tuple[float, float, str]:
                 # a provider match that may belong to another country.
                 continue
     except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
+        logger.warning("Shamba weather geocoding failed error_type=%s", type(exc).__name__)
         raise APIError(
             "The weather location service is temporarily unavailable. Try again shortly.",
             502,
@@ -169,15 +196,9 @@ def get_farm_weather(farm: dict[str, Any], *, force_refresh: bool = False) -> di
     }
 
     try:
-        response = requests.get(
-            FORECAST_URL,
-            params=params,
-            timeout=_REQUEST_TIMEOUT_SECONDS,
-            headers={"User-Agent": "RevelaCode-Shamba/1.0"},
-        )
-        response.raise_for_status()
-        payload = response.json()
+        payload = _request_json(FORECAST_URL, params=params)
     except (requests.RequestException, ValueError) as exc:
+        logger.warning("Shamba weather forecast request failed error_type=%s", type(exc).__name__)
         raise APIError(
             "Live weather could not be reached right now. Check your connection and retry.",
             502,

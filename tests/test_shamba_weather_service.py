@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import requests
+
 from backend.jumuiya.core.errors import APIError
 from backend.jumuiya.shamba import weather_service
 
@@ -94,3 +96,35 @@ def test_missing_farm_location_returns_clear_validation_error():
         assert exc.code == "farm_location_required"
     else:
         raise AssertionError("Expected missing farm location to be rejected")
+
+
+
+def test_weather_provider_retries_transient_server_error(monkeypatch):
+    weather_service._cache.clear()
+    attempts = {"count": 0}
+
+    class RetryResponse(FakeResponse):
+        status_code = 503
+
+        def raise_for_status(self):
+            if attempts["count"] == 1:
+                raise requests.HTTPError("temporary provider failure", response=self)
+
+    def provider_get(*args, **kwargs):
+        attempts["count"] += 1
+        if attempts["count"] == 1:
+            return RetryResponse({})
+        return FakeResponse(forecast_payload())
+
+    monkeypatch.setattr(weather_service.requests, "get", provider_get)
+    monkeypatch.setattr(weather_service.time, "sleep", lambda _seconds: None)
+
+    result = weather_service.get_farm_weather({
+        "name": "Musombi Farm",
+        "latitude": 0.65,
+        "longitude": 34.55,
+    })
+
+    assert attempts["count"] == 2
+    assert result["current"]["temperature_c"] == 24.2
+    assert len(result["daily"]) == 2
