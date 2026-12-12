@@ -83,12 +83,20 @@ def current_user_ai_context():
         if isinstance(item, dict)
     ]
 
+    school_id = str(staff.get("school_id") or "")
+    school_doc = staff_services._school_document(school_id) if school_id else {}
+    institution = _pick(school_doc or {}, (
+        "name", "school_name", "institution_name", "county", "sub_county",
+        "country", "curriculum", "academic_year", "current_term", "timezone",
+    ))
+    institution["school_id"] = school_id
+
     return ok({
         "available": True,
         "domain": "elimu",
         "source": "revelacode_jumuiya_authoritative",
         "user_id": uid,
-        "institution": {"school_id": str(staff.get("school_id") or "")},
+        "institution": institution,
         "staff": safe_staff,
         "teaching_assignments": safe_assignments,
         "timetable": safe_timetable,
