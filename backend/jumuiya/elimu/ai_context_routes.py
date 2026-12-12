@@ -35,8 +35,7 @@ def current_user_ai_context():
     uid = str(current_user_id())
 
     try:
-        # This permission check resolves an active tenant membership and
-        # returns its authoritative role and class-scope metadata.
+        # Resolve the active tenant membership and its authoritative role.
         member = authorize(uid, "teacher_assignments.view")
     except APIError as exc:
         if exc.code in {
@@ -69,18 +68,20 @@ def current_user_ai_context():
 
     safe_member = _pick(member, (
         "user_id", "role", "status", "department", "subjects",
-        "assigned_class_ids", "learning_area_ids", "teaching_profile",
+        "assigned_class_ids", "learning_area_ids",
     ))
 
     assignments: list[dict] = []
     timetable: list[dict] = []
     if role == "teacher":
         assignment_result = staff_services.list_assignments(uid, uid)
+        timetable_result = {"entries": []}
         try:
             timetable_result = timetable_services.view_for_teacher(uid)
         except APIError as exc:
             if exc.code != "permission_denied":
                 raise
+
         raw_assignments = assignment_result.get("assignments", []) if isinstance(assignment_result, dict) else []
         raw_timetable = timetable_result.get("entries", []) if isinstance(timetable_result, dict) else []
 
