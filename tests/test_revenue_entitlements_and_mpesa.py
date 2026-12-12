@@ -1239,7 +1239,6 @@ def test_shamba_crop_stage_analysis_is_core_free_entitlement(monkeypatch):
     from backend.revenue import subscriptions
 
     monkeypatch.setattr(subscriptions, "_active_subscription", lambda *_args: None)
-    monkeypatch.setattr(subscriptions.collection, "__call__", lambda *_args, **_kwargs: None, raising=False)
     class EmptyCollection:
         def find_one(self, *_args, **_kwargs):
             return None
