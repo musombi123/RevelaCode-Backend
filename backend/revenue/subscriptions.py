@@ -294,7 +294,7 @@ def resolve_entitlement(user_id, hub, feature="essential"):
     feature = str(feature or "essential").strip().lower()
     if hub not in HUBS:
         raise ValueError("Unsupported hub.")
-    if feature not in PREMIUM_FEATURES | {"essential"}:
+    if feature not in PREMIUM_FEATURES | {"essential", "crop_stage_analysis"}:
         raise ValueError("Unsupported entitlement feature.")
 
     # Faith and Community are permanently free. Faith Hub uses an open-access
