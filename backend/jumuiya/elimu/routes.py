@@ -40,6 +40,7 @@ from backend.jumuiya.elimu.finance_routes import finance_bp
 from backend.jumuiya.elimu.intelligence_routes import intelligence_bp
 from backend.jumuiya.elimu.inventory.routes import inventory_bp
 from backend.jumuiya.elimu.library.routes import library_bp
+from backend.jumuiya.elimu.ai_context_routes import ai_context_bp
 
 # =========================================================
 # BLUEPRINT
@@ -708,3 +709,5 @@ elimu_bp.register_blueprint(parent_bp)
 elimu_bp.register_blueprint(student_bp)
 
 elimu_bp.register_blueprint(portal_review_bp)
+
+elimu_bp.register_blueprint(ai_context_bp)
