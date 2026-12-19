@@ -18,6 +18,7 @@ from backend.jumuiya.core.permissions import (
     current_user_id,
     require_authenticated,
 )
+from backend.jumuiya.elimu.permissions import authorize
 from backend.jumuiya.core.responses import ok
 from backend.jumuiya.elimu import school_verification
 
@@ -432,6 +433,28 @@ def _current_owner_school():
             "school_owner_required",
         )
 
+    return school
+
+
+def _current_website_editor_school():
+    """Resolve a verified school for an authenticated Principal website editor."""
+    user_id = str(current_user_id() or "").strip()
+    if not user_id:
+        raise APIError(
+            "Authentication is required.",
+            401,
+            "authentication_required",
+        )
+
+    member = authorize(user_id, "website.manage")
+    school_id = _text(member.get("school_id"))
+    school = _verified_school_by_id(school_id) if school_id else None
+    if not school or school.get("status") != "active" or school.get("is_demo") is True:
+        raise APIError(
+            "A verified, active real school membership is required to manage its website.",
+            403,
+            "verified_school_required",
+        )
     return school
 
 
@@ -1066,7 +1089,6 @@ def update_public_profile_setting():
     result = collection(SCHOOLS).find_one_and_update(
         {
             "_id": school["_id"],
-            "owner_user_id": str(current_user_id()),
             "status": "active",
             "verification_status": VERIFIED,
             "is_demo": {"$ne": True},
@@ -1340,14 +1362,14 @@ def _owner_website_projection(school):
 @public_bp.get("/school/website-settings")
 @require_authenticated
 def get_owner_website_settings():
-    school = _current_owner_school()
+    school = _current_website_editor_school()
     return ok({"school": _owner_website_projection(school)})
 
 
 @public_bp.patch("/school/website-settings")
 @require_authenticated
 def save_owner_website_settings():
-    school = _current_owner_school()
+    school = _current_website_editor_school()
     payload = _json_body()
     updates = {}
 
