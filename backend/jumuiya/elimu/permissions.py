@@ -110,6 +110,7 @@ PERMISSIONS = frozenset(
         "school.view",
         "school.update",
         "school.settings",
+        "website.manage",
 
         # -----------------------------------------------------
         # STAFF
