@@ -104,8 +104,13 @@ def apply_known_field_aliases(entity_type: str, record: Mapping[str, Any]) -> di
     candidates: dict[str, list[tuple[str, Any]]] = {}
     for source_name, value in record.items():
         target = aliases.get(_header_key(source_name))
-        if target and source_name != target and target not in canonical_fields:
-            candidates.setdefault(target, []).append((source_name, value))
+        if not target or source_name == target:
+            continue
+        if target in canonical_fields:
+            # The canonical value wins; discard its redundant alias.
+            result.pop(source_name, None)
+            continue
+        candidates.setdefault(target, []).append((source_name, value))
 
     for target, entries in candidates.items():
         distinct_values = {repr(value) for _, value in entries}
