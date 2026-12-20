@@ -47,6 +47,7 @@ from .mapper import (
     canonical_entity_type,
     normalize,
 )
+from .field_aliases import apply_known_field_aliases
 
 
 # =========================================================
@@ -459,6 +460,15 @@ def normalize_record(
     if entity_type:
         canonical = canonical_entity_type(
             entity_type
+        )
+
+        # Recognized school terminology is translated into canonical Elimu
+        # fields before explicit school mappings are applied. Canonical
+        # source fields always take precedence; collisions are rejected
+        # rather than silently assigning one school's value to another field.
+        normalized_source = apply_known_field_aliases(
+            canonical,
+            normalized_source,
         )
 
         normalized_source = apply_field_mappings(
