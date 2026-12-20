@@ -510,6 +510,7 @@ def get_assessment_performance():
             term=query_value("term"),
             class_name=query_value("class_name"),
             subject=query_value("subject"),
+            assessment_name=query_value("assessment_name"),
             search=query_value("search"),
             page=page,
             page_size=page_size,
