@@ -103,7 +103,7 @@ ASSESSMENT_FIELD_ALIASES: dict[str, str] = {
     "scoreobtained": "score",
     "rawscore": "score",
     "maxmarks": "max_score",
-    "maximum marks": "max_score",
+    "maximummarks": "max_score",
     "maximumscore": "max_score",
     "maxscore": "max_score",
     "totalmarks": "max_score",
