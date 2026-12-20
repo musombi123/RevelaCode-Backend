@@ -518,6 +518,7 @@ def _permissions(
     *,
     role: str,
     responsibilities: Any = None,
+    is_teaching_staff: bool = False,
     strict_role_check: bool = True,
 ) -> list[str]:
     permissions = _normalize_list(
@@ -551,6 +552,8 @@ def _permissions(
     allowed_for_role = set(ROLE_PERMISSIONS.get(role, set()))
     for responsibility in _responsibilities(responsibilities):
         allowed_for_role.update(RESPONSIBILITY_PERMISSIONS[responsibility])
+    if is_teaching_staff or role == ROLE_TEACHER:
+        allowed_for_role.update(ROLE_PERMISSIONS[ROLE_TEACHER])
 
     outside_role = [
         permission
@@ -1402,6 +1405,7 @@ def invite_payload(
         data.get("permissions", []),
         role=role,
         responsibilities=responsibilities,
+        is_teaching_staff=is_teaching_staff,
     )
 
     profile = profile_payload(
@@ -1523,6 +1527,7 @@ def update_payload(
                 permissions,
                 role=new_role,
                 responsibilities=output.get("responsibilities", []),
+                is_teaching_staff=bool(output.get("is_teaching_staff", new_role == ROLE_TEACHER)),
             )
 
         else:
