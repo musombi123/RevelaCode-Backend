@@ -274,6 +274,25 @@ def legacy_import_status(import_id):
     return ok(bulk_import.import_status(current_user_id(), import_id))
 
 
+@sync_bp.get("/import/status/<import_id>/batches")
+def legacy_import_batch_details(import_id):
+    def bounded_query_int(name, default, minimum, maximum):
+        raw = request.args.get(name, default)
+        try:
+            return min(maximum, max(minimum, int(raw)))
+        except (TypeError, ValueError):
+            raise APIError(f"{name} must be an integer.", 422, "invalid_import_pagination")
+
+    return ok(
+        bulk_import.import_batch_details(
+            current_user_id(),
+            import_id,
+            offset=bounded_query_int("offset", 0, 0, 50000),
+            limit=bounded_query_int("limit", 20, 1, 50),
+        )
+    )
+
+
 # ============================================================
 # INGEST / PUSH
 # ============================================================
