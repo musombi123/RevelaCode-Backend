@@ -41,6 +41,7 @@ from backend.jumuiya.elimu.intelligence_routes import intelligence_bp
 from backend.jumuiya.elimu.inventory.routes import inventory_bp
 from backend.jumuiya.elimu.library.routes import library_bp
 from backend.jumuiya.elimu.ai_context_routes import ai_context_bp
+from backend.jumuiya.elimu.ai_tools_routes import ai_tools_bp
 
 # =========================================================
 # BLUEPRINT
