@@ -345,6 +345,13 @@ ROLE_PERMISSIONS = {
         "assignments.view",
 
         "assessments.view",
+        "examinations.view",
+        "examinations.schedule",
+        "examinations.notify",
+        "examinations.coordinate",
+        "examinations.moderate",
+        "examinations.authorize",
+        "examinations.print",
 
         "cbc.view",
 
@@ -591,10 +598,7 @@ RESPONSIBILITY_LABELS = {
 # inherit the Principal/Owner permission set. The same person can therefore
 # teach while holding an administrative responsibility.
 RESPONSIBILITY_PERMISSIONS = {
-    RESPONSIBILITY_REGISTRAR: set(ROLE_PERMISSIONS[ROLE_REGISTRAR]) | {
-        "examinations.authorize",
-        "examinations.print",
-    },
+    RESPONSIBILITY_REGISTRAR: set(ROLE_PERMISSIONS[ROLE_REGISTRAR]),
     RESPONSIBILITY_DIRECTOR_OF_STUDIES: {
         "school.view", "staff.view", "students.view", "classes.view",
         "subjects.view", "subjects.manage", "teacher_assignments.view",
@@ -1267,6 +1271,7 @@ def authorize(
             RESPONSIBILITY_DIRECTOR_OF_STUDIES,
             RESPONSIBILITY_DEPUTY_PRINCIPAL,
             RESPONSIBILITY_DEPUTY_HEAD_TEACHER,
+            RESPONSIBILITY_EXAM_COORDINATOR,
         }
     )
     if role == ROLE_TEACHER and not has_schoolwide_academic_duty:
