@@ -210,6 +210,14 @@ def _bson_safe_value(value: Any) -> Any:
         }
     if isinstance(value, (list, tuple)):
         return [_bson_safe_value(item) for item in value]
+    if isinstance(value, set):
+        # Some legacy workbook/schema adapters attach sets of allowed field
+        # names to staged rows. BSON has no set type; serialize them as a
+        # deterministic list so retries produce the same staged payload.
+        return sorted(
+            (_bson_safe_value(item) for item in value),
+            key=lambda item: repr(item),
+        )
     return value
 
 def _sanitize_record(record: Mapping[str, Any]) -> dict[str, Any]:
