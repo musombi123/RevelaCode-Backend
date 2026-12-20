@@ -638,8 +638,17 @@ RESPONSIBILITY_PERMISSIONS = {
 
 
 def normalize_responsibilities(values: Iterable[str] | None) -> list[str]:
+    if values is None:
+        return []
+    if isinstance(values, (str, bytes)):
+        raise ValueError("Staff responsibilities must be a list of responsibility codes.")
+    try:
+        iterator = iter(values)
+    except TypeError as exc:
+        raise ValueError("Staff responsibilities must be a list of responsibility codes.") from exc
+
     normalized = []
-    for value in values or ():
+    for value in iterator:
         item = _text(value).lower()
         if not item:
             continue
