@@ -1500,6 +1500,8 @@ def membership_view(
             "role_label": None,
             "role_description": None,
             "permissions": [],
+            "responsibilities": [],
+            "is_teaching_staff": False,
             "assigned_class_ids": [],
         }
 
@@ -1510,9 +1512,9 @@ def membership_view(
     permissions = sorted(
         effective_permissions(
             role,
-            member.get(
-                "permissions"
-            ),
+            member.get("permissions"),
+            member.get("responsibilities"),
+            bool(member.get("is_teaching_staff", role == ROLE_TEACHER)),
         )
     )
 
@@ -1531,6 +1533,8 @@ def membership_view(
             member.get("status")
         ),
         "permissions": permissions,
+        "responsibilities": normalize_responsibilities(member.get("responsibilities")),
+        "is_teaching_staff": bool(member.get("is_teaching_staff", role == ROLE_TEACHER)),
         "assigned_class_ids": [
             _text(value)
             for value in member.get(
