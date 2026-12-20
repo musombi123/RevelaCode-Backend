@@ -531,6 +531,29 @@ def get_assessment_performance_trends():
     )
 
 
+@elimu_bp.get("/interventions")
+@require_school_account
+def get_learner_interventions():
+    return ok(services.list_learner_interventions(
+        current_user_id(),
+        student_id=query_value("student_id"),
+        status=query_value("status"),
+        limit=query_value("limit", 100),
+    ))
+
+
+@elimu_bp.post("/interventions")
+@require_school_account
+def post_learner_intervention():
+    return created(services.create_learner_intervention(current_user_id(), body()))
+
+
+@elimu_bp.patch("/interventions/<intervention_id>")
+@require_school_account
+def patch_learner_intervention(intervention_id):
+    return ok(services.update_learner_intervention(current_user_id(), intervention_id, body()))
+
+
 @elimu_bp.get("/assessments/learner-insights")
 @require_school_account
 def get_assessment_learner_insights():
