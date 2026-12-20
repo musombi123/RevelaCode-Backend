@@ -10,6 +10,7 @@ import re
 from flask import Blueprint, request
 
 from backend.jumuiya.core.database import collection
+from backend.jumuiya.core.errors import APIError
 from backend.jumuiya.core.permissions import current_user_id, require_authenticated
 from backend.jumuiya.core.responses import ok
 from backend.jumuiya.elimu.permissions import authorize
@@ -86,7 +87,6 @@ def ai_search_students():
     # The supplied ID is only a selector: authorize() verifies membership in it.
     school_id = str(request.args.get("school_id") or "").strip()
     if not school_id:
-        from backend.jumuiya.core.errors import APIError
         raise APIError(
             "Select an active school before asking RevelaAI to read student records.",
             409,
