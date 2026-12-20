@@ -30,6 +30,10 @@ class FakeAssessments:
         self.query = query
         return FakeCursor([{"_id": "row-1", "school_id": "school-1"}])
 
+    def distinct(self, field, query):
+        assert query["school_id"] == "school-1"
+        return {"academic_year": ["2027"], "term": ["Term 1"], "class_name": ["Grade 4"], "subject": ["Mathematics"]}[field]
+
     def aggregate(self, pipeline):
         self.pipeline_calls.append(pipeline)
         if len(self.pipeline_calls) == 1:
@@ -70,6 +74,8 @@ def test_assessment_performance_is_school_scoped_and_paginated(monkeypatch):
     assert result["analytics"]["learners_assessed"] == 20
     assert result["analytics"]["classes"][0]["class_name"] == "Grade 4"
     assert result["analytics"]["subjects"][0]["subject"] == "Mathematics"
+    assert result["filter_options"]["academic_years"] == ["2027"]
+    assert result["filter_options"]["subjects"] == ["Mathematics"]
     assert fake.query["school_id"] == "school-1"
     assert fake.query["academic_year"] == "2027"
     assert fake.query["term"] == "Term 1"
