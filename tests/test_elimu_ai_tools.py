@@ -149,3 +149,29 @@ def test_internal_elimu_bridge_rejects_missing_school_before_authorization(monke
                 payload={},
             )
     assert exc.value.code == "active_school_required"
+
+
+def test_ai_context_lists_verified_school_choices_without_picking_one(monkeypatch):
+    from backend.jumuiya.elimu import ai_context_routes as context_routes
+
+    memberships = [
+        {"school_id": "school-b", "user_id": "user-1", "role": "teacher", "status": "active"},
+        {"school_id": "school-a", "user_id": "user-1", "role": "registrar", "status": "active"},
+    ]
+    monkeypatch.setattr(
+        context_routes,
+        "collection",
+        lambda name: type("Collection", (), {
+            "find": lambda self, _query: memberships if name == context_routes.MEMBERS else []
+        })(),
+    )
+    monkeypatch.setattr(
+        context_routes.staff_services,
+        "_school_document",
+        lambda school_id: {"name": {"school-a": "Alpha School", "school-b": "Beta School"}[school_id], "status": "active"},
+    )
+
+    options = context_routes._authorized_school_options("user-1")
+    assert [item["school_id"] for item in options] == ["school-a", "school-b"]
+    assert [item["school_name"] for item in options] == ["Alpha School", "Beta School"]
+    assert {item["role"] for item in options} == {"registrar", "teacher"}
