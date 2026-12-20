@@ -483,6 +483,40 @@ def add_attendance():
 # =========================================================
 
 
+@elimu_bp.get("/assessments/performance")
+@require_school_account
+def get_assessment_performance():
+    try:
+        page = int(query_value("page", "1"))
+        page_size = int(query_value("page_size", "50"))
+    except (TypeError, ValueError):
+        raise APIError(
+            "Page and page_size must be whole numbers.",
+            400,
+            "invalid_pagination",
+        )
+
+    if page < 1 or page_size < 1:
+        raise APIError(
+            "Page and page_size must be positive numbers.",
+            400,
+            "invalid_pagination",
+        )
+
+    return ok(
+        services.assessment_performance(
+            current_user_id(),
+            academic_year=query_value("academic_year"),
+            term=query_value("term"),
+            class_name=query_value("class_name"),
+            subject=query_value("subject"),
+            search=query_value("search"),
+            page=page,
+            page_size=page_size,
+        )
+    )
+
+
 @elimu_bp.get("/assessments")
 @require_school_account
 def get_assessments():
