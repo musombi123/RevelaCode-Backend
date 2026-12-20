@@ -1664,7 +1664,7 @@ def assessment_performance_trends(user_id, *, class_name=None, subject=None, aca
                 "_id": {
                     "year": "$_trend_year",
                     "term": "$_trend_term",
-                    "learner": {"$ifNull": ["$student_id", {"$ifNull": ["$admission_number", {"$ifNull": ["$student_name", "$_id"]}]}]},
+                    "learner": {"$ifNull": ["$student_id", {"$ifNull": ["$admission_number", "$_id"]}]},
                     **extra_fields,
                 },
                 "learner_mean": {"$avg": "$_analysis_percentage"},
@@ -1840,7 +1840,7 @@ def assessment_learner_insights(
         learner_key = str(key.get("learner"))
         learner = learners.setdefault(learner_key, {
             "student_id": str(row.get("student_id")) if row.get("student_id") is not None else None,
-            "student_name": row.get("student_name") or "Name not recorded",
+            "student_name": row.get("student_name") if row.get("student_id") or row.get("admission_number") else "Unlinked assessment record",
             "admission_number": row.get("admission_number") or "",
             "class_name": row.get("class_name") or "Class not recorded",
             "period_subjects": {},
@@ -1890,8 +1890,8 @@ def assessment_learner_insights(
             })
         below_reference = bool(latest and latest["mean"] < threshold)
         declining = change is not None and change < 0
-        status = "insufficient_history" if not previous else (
-            "needs_review" if below_reference or declining else (
+        status = "needs_review" if below_reference or declining else (
+            "insufficient_history" if not previous else (
                 "improving" if change > 0 else "stable"
             )
         )
