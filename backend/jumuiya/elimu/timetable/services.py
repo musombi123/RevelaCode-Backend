@@ -1944,11 +1944,14 @@ def publish(
 
 def view_for_teacher(
     user_id: Any,
+    *,
+    school_id: Any = None,
 ) -> dict:
 
     member = authorize(
         user_id,
         "timetable.view",
+        school_id,
     )
 
     school_id = sid(
