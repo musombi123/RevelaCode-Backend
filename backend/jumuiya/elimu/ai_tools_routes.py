@@ -41,7 +41,7 @@ def _student_query(member: dict, *, search: str = "", class_id: str = "") -> dic
     role = str(member.get("role") or "").strip().lower()
     responsibilities = set(member.get("responsibilities") or [])
     schoolwide_academic_duty = bool(responsibilities & {
-        "registrar", "director_of_studies", "deputy_principal", "deputy_head_teacher"
+        "registrar", "director_of_studies", "deputy_principal", "deputy_head_teacher", "exam_coordinator"
     })
     assigned = [
         str(value).strip()
