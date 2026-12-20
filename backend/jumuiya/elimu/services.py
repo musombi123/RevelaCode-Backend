@@ -1418,6 +1418,7 @@ def assessment_performance(
     term=None,
     class_name=None,
     subject=None,
+    assessment_name=None,
     search=None,
     page=1,
     page_size=50,
@@ -1430,6 +1431,7 @@ def assessment_performance(
         ("term", term),
         ("class_name", class_name),
         ("subject", subject),
+        ("assessment_name", assessment_name),
     ):
         if value:
             query[key] = str(value).strip()
@@ -1571,6 +1573,9 @@ def assessment_performance(
         ),
         "subjects": sorted(
             [str(value).strip() for value in assessments_collection.distinct("subject", {"school_id": str(school["_id"])}) if value]
+        ),
+        "assessments": sorted(
+            [str(value).strip() for value in assessments_collection.distinct("assessment_name", {"school_id": str(school["_id"])}) if value]
         ),
     }
 
