@@ -1560,17 +1560,17 @@ def assessment_performance(
 
     filter_options = {
         "academic_years": sorted(
-            [value for value in assessments_collection.distinct("academic_year", {"school_id": str(school["_id"])}) if value],
+            [str(value).strip() for value in assessments_collection.distinct("academic_year", {"school_id": str(school["_id"])}) if value],
             reverse=True,
         ),
         "terms": sorted(
-            [value for value in assessments_collection.distinct("term", {"school_id": str(school["_id"])}) if value]
+            [str(value).strip() for value in assessments_collection.distinct("term", {"school_id": str(school["_id"])}) if value]
         ),
         "classes": sorted(
-            [value for value in assessments_collection.distinct("class_name", {"school_id": str(school["_id"])}) if value]
+            [str(value).strip() for value in assessments_collection.distinct("class_name", {"school_id": str(school["_id"])}) if value]
         ),
         "subjects": sorted(
-            [value for value in assessments_collection.distinct("subject", {"school_id": str(school["_id"])}) if value]
+            [str(value).strip() for value in assessments_collection.distinct("subject", {"school_id": str(school["_id"])}) if value]
         ),
     }
 
