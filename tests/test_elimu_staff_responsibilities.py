@@ -65,7 +65,8 @@ def test_deputy_principal_responsibility_is_not_principal_or_owner_access():
     assert "school.settings" not in permissions
     assert "staff.invite" not in permissions
     assert "fees.view" not in permissions
-    assert "reports.print" not in permissions
+    assert "examinations.authorize" not in permissions
+    assert "examinations.print" not in permissions
 
 
 def test_responsibility_normalization_deduplicates_and_rejects_unknown_values():
@@ -102,6 +103,7 @@ def test_membership_document_persists_independent_responsibilities_and_teaching_
         role="registrar",
         responsibilities=[RESPONSIBILITY_DIRECTOR_OF_STUDIES],
         is_teaching_staff=True,
+        identity={"display_name": "Teacher Registrar"},
         teaching={"subjects": ["English"]},
     )
 
