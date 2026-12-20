@@ -808,6 +808,130 @@ def _identity_query(
 
 
 # =========================================================
+# SCHOOL-SCOPED RELATIONSHIP RESOLUTION
+# =========================================================
+
+def _unique_school_match(entity_type: str, school_id: str, queries: list[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    """Return one unambiguous related record from this school only."""
+    target = _collection(entity_type)
+    for query in queries:
+        scoped = {**_school_filter(school_id, entity_type), **query}
+        matches = list(target.find(scoped).limit(2))
+        if len(matches) > 1:
+            raise ValueError(
+                f"Ambiguous {entity_type} reference in this school; use its exact ID or unique code."
+            )
+        if len(matches) == 1:
+            return dict(matches[0])
+    return None
+
+
+def _resolve_school_relationships(
+    school_id: str,
+    entity_type: str,
+    record: Mapping[str, Any],
+) -> dict[str, Any]:
+    """
+    Resolve imported natural-key references to authoritative school IDs.
+
+    External spreadsheets often contain admission numbers and class names,
+    not Mongo ObjectIds. Resolve those references before reconciliation so
+    child records attach to the same student/class used by Elimu screens.
+    Every lookup is tenant-scoped; ambiguous or unknown references fail
+    explicitly instead of creating detached records or linking another school.
+    """
+    canonical = _entity(entity_type)
+    resolved = dict(record)
+
+    # Resolve class references for student and class-linked modules.
+    class_reference = (
+        _non_empty(resolved, "class_id")
+        or _non_empty(resolved, "class_code")
+        or _non_empty(resolved, "class_name")
+    )
+    if class_reference and canonical in {
+        "students", "attendance", "assessments", "fees",
+        "assignments", "lessons", "cbc_projects", "timetable_entries",
+    }:
+        class_queries: list[dict[str, Any]] = []
+        if _non_empty(resolved, "class_id"):
+            value = _non_empty(resolved, "class_id")
+            class_queries.extend([
+                {"_id": _object_id(value)},
+                {"class_id": str(value)},
+                {"code": str(value)},
+            ])
+        if _non_empty(resolved, "class_code"):
+            class_queries.append({"code": str(_non_empty(resolved, "class_code"))})
+        if _non_empty(resolved, "class_name"):
+            class_queries.append({"name": str(_non_empty(resolved, "class_name"))})
+        related_class = _unique_school_match("classes", school_id, class_queries)
+        if related_class is None:
+            raise ValueError(
+                f"Could not link this {canonical} row to class '{class_reference}'. "
+                "Import or select the class first, then retry."
+            )
+        resolved["class_id"] = str(related_class.get("_id"))
+        resolved.setdefault("class_name", _text(related_class.get("name")))
+        if related_class.get("stream") and not resolved.get("stream"):
+            resolved["stream"] = related_class["stream"]
+
+    # Resolve learner references for learner-owned modules.
+    student_reference = (
+        _non_empty(resolved, "student_id")
+        or _non_empty(resolved, "student_user_id")
+        or _non_empty(resolved, "admission_number")
+        or _non_empty(resolved, "student_code")
+    )
+    learner_entities = {"attendance", "assessments", "fees", "cbc_projects"}
+    if student_reference and canonical in learner_entities:
+        student_queries: list[dict[str, Any]] = []
+        if _non_empty(resolved, "student_id"):
+            value = _non_empty(resolved, "student_id")
+            student_queries.extend([
+                {"_id": _object_id(value)},
+                {"admission_number": str(value)},
+                {"student_code": str(value)},
+            ])
+        if _non_empty(resolved, "student_user_id"):
+            student_queries.append({"student_user_id": str(_non_empty(resolved, "student_user_id"))})
+        if _non_empty(resolved, "admission_number"):
+            student_queries.append({"admission_number": str(_non_empty(resolved, "admission_number"))})
+        if _non_empty(resolved, "student_code"):
+            student_queries.append({"student_code": str(_non_empty(resolved, "student_code"))})
+        student = _unique_school_match("students", school_id, student_queries)
+        if student is None:
+            raise ValueError(
+                f"Could not link learner '{student_reference}' to a student in this school. "
+                "Check the admission number/student code and import students first."
+            )
+        resolved["student_id"] = str(student.get("_id"))
+        if student.get("student_user_id"):
+            resolved["student_user_id"] = str(student["student_user_id"])
+        resolved.setdefault("student_name", _text(student.get("full_name")))
+        resolved.setdefault("admission_number", _text(student.get("admission_number")))
+        resolved.setdefault("class_name", _text(student.get("class_name")))
+        if student.get("class_id") and not resolved.get("class_id"):
+            resolved["class_id"] = str(student["class_id"])
+
+    # Resolve timetable-entry references used by attendance imports.
+    if canonical == "attendance" and _non_empty(resolved, "timetable_entry_id"):
+        value = str(_non_empty(resolved, "timetable_entry_id"))
+        entry = _unique_school_match(
+            "timetable_entries",
+            school_id,
+            [{"_id": _object_id(value)}, {"entry_id": value}, {"timetable_entry_id": value}],
+        )
+        if entry is None:
+            raise ValueError(
+                f"Could not link timetable entry '{value}' in this school."
+            )
+        resolved["timetable_entry_id"] = str(entry.get("_id"))
+
+    return resolved
+
+
+# =========================================================
 # AUTHORITATIVE LOOKUP
 # =========================================================
 
@@ -1818,6 +1942,12 @@ def reconcile_one(
         field_mappings=field_mappings,
         excluded_fields=excluded_fields,
         school_id=sid,
+    )
+
+    local = _resolve_school_relationships(
+        sid,
+        canonical,
+        local,
     )
 
     key = identity_key(
