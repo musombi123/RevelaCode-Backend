@@ -1391,10 +1391,10 @@ def invite_payload(
     assigned_class_ids = _class_ids(data.get("assigned_class_ids", []))
     responsibilities = _responsibilities(data.get("responsibilities", []))
     teaching_input = data.get("teaching") if isinstance(data.get("teaching"), dict) else {}
-    is_teaching_staff = _bool(
+    is_teaching_staff = role == ROLE_TEACHER or _bool(
         data.get("is_teaching_staff"),
         name="is_teaching_staff",
-        default=(role == ROLE_TEACHER or bool(assigned_class_ids)
+        default=(bool(assigned_class_ids)
                  or bool(teaching_input.get("subjects"))
                  or bool(teaching_input.get("learning_area_ids") or teaching_input.get("learning_areas"))),
     )
