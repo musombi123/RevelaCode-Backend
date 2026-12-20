@@ -518,6 +518,19 @@ def get_assessment_performance():
     )
 
 
+@elimu_bp.get("/assessments/trends")
+@require_school_account
+def get_assessment_performance_trends():
+    return ok(
+        services.assessment_performance_trends(
+            current_user_id(),
+            class_name=query_value("class_name"),
+            subject=query_value("subject"),
+            academic_year=query_value("academic_year"),
+        )
+    )
+
+
 @elimu_bp.get("/assessments")
 @require_school_account
 def get_assessments():

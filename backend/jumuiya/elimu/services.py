@@ -1613,6 +1613,154 @@ def assessment_performance(
     }
 
 
+def assessment_performance_trends(user_id, *, class_name=None, subject=None, academic_year=None):
+    """Return school-scoped, learner-balanced trends across recorded periods."""
+    school = _school_document(user_id)
+    school_id = str(school["_id"])
+    query = {"school_id": school_id}
+    for key, value in (("class_name", class_name), ("subject", subject), ("academic_year", academic_year)):
+        if value:
+            query[key] = str(value).strip()
+
+    assessments_collection = collection(ASSESSMENTS)
+    percentage_stage = {
+        "$addFields": {
+            "_analysis_percentage": {
+                "$ifNull": [
+                    {"$convert": {"input": "$percentage", "to": "double", "onError": None, "onNull": None}},
+                    {"$cond": [
+                        {"$and": [
+                            {"$ne": ["$score", None]},
+                            {"$gt": [
+                                {"$convert": {"input": "$max_score", "to": "double", "onError": 0, "onNull": 0}},
+                                0,
+                            ]},
+                        ]},
+                        {"$multiply": [
+                            {"$divide": [
+                                {"$convert": {"input": "$score", "to": "double", "onError": 0, "onNull": 0}},
+                                {"$convert": {"input": "$max_score", "to": "double", "onError": 0, "onNull": 0}},
+                            ]},
+                            100,
+                        ]},
+                        None,
+                    ]},
+                ]
+            },
+            "_trend_year": {"$ifNull": ["$academic_year", "Year not recorded"]},
+            "_trend_term": {"$ifNull": ["$term", "Term not recorded"]},
+            "_trend_class": {"$ifNull": ["$class_name", "Class not recorded"]},
+            "_trend_subject": {"$ifNull": ["$subject", "Subject not recorded"]},
+        }
+    }
+    valid_match = {"$match": {"_analysis_percentage": {"$gte": 0, "$lte": 100}}}
+
+    def base_group(extra_fields):
+        return [
+            {"$match": query},
+            percentage_stage,
+            valid_match,
+            {"$group": {
+                "_id": {
+                    "year": "$_trend_year",
+                    "term": "$_trend_term",
+                    "learner": {"$ifNull": ["$student_id", {"$ifNull": ["$admission_number", {"$ifNull": ["$student_name", "$_id"]}]}]},
+                    **extra_fields,
+                },
+                "learner_mean": {"$avg": "$_analysis_percentage"},
+                "records": {"$sum": 1},
+            }},
+        ]
+
+    school_pipeline = base_group({})
+    school_pipeline.extend([
+        {"$group": {
+            "_id": {"year": "$_id.year", "term": "$_id.term"},
+            "mean": {"$avg": "$learner_mean"},
+            "learners": {"$sum": 1},
+            "records": {"$sum": "$records"},
+        }},
+        {"$sort": {"_id.year": 1, "_id.term": 1}},
+    ])
+    class_pipeline = base_group({"class": "$_trend_class"})
+    class_pipeline.extend([
+        {"$group": {
+            "_id": {"year": "$_id.year", "term": "$_id.term", "class": "$_id.class"},
+            "mean": {"$avg": "$learner_mean"},
+            "learners": {"$sum": 1},
+        }},
+        {"$sort": {"_id.year": 1, "_id.term": 1, "_id.class": 1}},
+    ])
+    subject_pipeline = base_group({"subject": "$_trend_subject"})
+    subject_pipeline.extend([
+        {"$group": {
+            "_id": {"year": "$_id.year", "term": "$_id.term", "subject": "$_id.subject"},
+            "mean": {"$avg": "$learner_mean"},
+            "learners": {"$sum": 1},
+        }},
+        {"$sort": {"_id.year": 1, "_id.term": 1, "_id.subject": 1}},
+    ])
+
+    school_rows = list(assessments_collection.aggregate(school_pipeline))
+    class_rows = list(assessments_collection.aggregate(class_pipeline))
+    subject_rows = list(assessments_collection.aggregate(subject_pipeline))
+
+    def label(row):
+        key = row.get("_id") or {}
+        return str(key.get("year") or "Year not recorded") + " · " + str(key.get("term") or "Term not recorded")
+
+    def rounded(value):
+        return round(float(value), 2) if value is not None else None
+
+    periods = [{
+        "academic_year": row.get("_id", {}).get("year"),
+        "term": row.get("_id", {}).get("term"),
+        "label": label(row),
+        "mean": rounded(row.get("mean")),
+        "learners": int(row.get("learners", 0)),
+        "assessment_records": int(row.get("records", 0)),
+    } for row in school_rows]
+    class_trends = [{
+        "academic_year": row.get("_id", {}).get("year"),
+        "term": row.get("_id", {}).get("term"),
+        "class_name": row.get("_id", {}).get("class"),
+        "label": label(row),
+        "mean": rounded(row.get("mean")),
+        "learners": int(row.get("learners", 0)),
+    } for row in class_rows]
+    subject_trends = [{
+        "academic_year": row.get("_id", {}).get("year"),
+        "term": row.get("_id", {}).get("term"),
+        "subject": row.get("_id", {}).get("subject"),
+        "label": label(row),
+        "mean": rounded(row.get("mean")),
+        "learners": int(row.get("learners", 0)),
+    } for row in subject_rows]
+
+    change = None
+    if len(periods) >= 2 and periods[-1]["mean"] is not None and periods[-2]["mean"] is not None:
+        change = round(periods[-1]["mean"] - periods[-2]["mean"], 2)
+    direction = (
+        "improving" if change is not None and change > 0 else
+        "declining" if change is not None and change < 0 else
+        "unchanged" if change == 0 else "insufficient_history"
+    )
+    return {
+        "periods": periods,
+        "class_trends": class_trends,
+        "subject_trends": subject_trends,
+        "summary": {
+            "periods_recorded": len(periods),
+            "latest_mean": periods[-1]["mean"] if periods else None,
+            "previous_mean": periods[-2]["mean"] if len(periods) >= 2 else None,
+            "change_percentage_points": change,
+            "direction": direction,
+        },
+        "filters": {"class_name": class_name, "subject": subject, "academic_year": academic_year},
+        "methodology": "Each learner is averaged within each academic period before the period mean is calculated. Missing and out-of-range percentages are excluded.",
+    }
+
+
 # =========================================================
 # FEES
 # =========================================================
