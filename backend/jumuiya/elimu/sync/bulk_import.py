@@ -102,6 +102,20 @@ def now_utc() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _as_utc_datetime(value: Any) -> datetime | None:
+    """Normalize MongoDB/PyMongo datetimes before comparing timestamps.
+
+    PyMongo commonly decodes BSON dates as naive UTC datetimes unless
+    tz_aware=True is configured. Treat those values as UTC; never compare
+    them directly with timezone-aware application timestamps.
+    """
+    if not isinstance(value, datetime):
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
 def _text(value: Any) -> str:
     return str(value).strip() if value is not None else ""
 
@@ -593,7 +607,8 @@ def _get_manifest(school_id: str, import_id: str) -> dict:
     document = collection(IMPORTS).find_one({"_id": import_id, "school_id": school_id})
     if not document:
         raise APIError("Import preview not found for this school. Upload the file again if the preview has expired.", 404, "import_preview_not_found")
-    if document.get("expires_at") and document["expires_at"] < now_utc():
+    expires_at = _as_utc_datetime(document.get("expires_at"))
+    if expires_at is not None and expires_at < now_utc():
         collection(IMPORT_BATCHES).delete_many({"import_id": import_id, "school_id": school_id})
         collection(IMPORTS).delete_one({"_id": import_id, "school_id": school_id})
         raise APIError("This import preview expired. Upload the file again.", 410, "import_preview_expired")
