@@ -2900,10 +2900,13 @@ def deactivate_teacher_assignment(
 def list_assignments(
     user_id: Any,
     teacher_user_id: Any = None,
+    *,
+    school_id: Any = None,
 ) -> dict:
     member = authorize(
         user_id,
         "teacher_assignments.view",
+        school_id,
     )
 
     school_id = _school_id(
