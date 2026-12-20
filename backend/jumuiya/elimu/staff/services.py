@@ -18,6 +18,7 @@ from backend.jumuiya.elimu.permissions import (
     ROLE_TEACHER,
     authorize,
     effective_permissions,
+    normalize_responsibilities,
     get_membership,
 )
 
@@ -1241,9 +1242,9 @@ def invite_staff(
             role=role,
             invited_by=user_id,
             status="active",
-            permissions=payload.get(
-                "permissions"
-            ),
+            permissions=payload.get("permissions"),
+            responsibilities=payload.get("responsibilities"),
+            is_teaching_staff=payload.get("is_teaching_staff"),
             assigned_class_ids=payload.get(
                 "assigned_class_ids"
             ),
@@ -1347,9 +1348,9 @@ def invite_staff(
         email=email,
         role=role,
         invited_by=user_id,
-        permissions=payload.get(
-            "permissions"
-        ),
+        permissions=payload.get("permissions"),
+        responsibilities=payload.get("responsibilities"),
+        is_teaching_staff=payload.get("is_teaching_staff"),
         assigned_class_ids=payload.get(
             "assigned_class_ids"
         ),
@@ -1779,7 +1780,7 @@ def update_staff(
     )
 
     requester_role = normalize_text(member.get("role")).lower()
-    approval_fields = {"employment", "assigned_class_ids", "role", "status"}
+    approval_fields = {"employment", "assigned_class_ids", "role", "status", "responsibilities", "is_teaching_staff"}
     if requester_role == ROLE_PRINCIPAL and approval_fields.intersection(updates):
         raise APIError(
             "Staff department, store, class assignment, role, and status changes must be submitted as a request and approved by the School Owner/Director.",
@@ -2401,9 +2402,9 @@ def accept_invitation(
             "invited_by"
         ),
         status="active",
-        permissions=invitation.get(
-            "permissions"
-        ),
+        permissions=invitation.get("permissions"),
+        responsibilities=invitation.get("responsibilities", []),
+        is_teaching_staff=invitation.get("is_teaching_staff"),
         assigned_class_ids=assigned_class_ids,
         identity=profile.get(
             "identity"
