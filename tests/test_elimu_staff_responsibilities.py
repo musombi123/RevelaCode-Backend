@@ -6,6 +6,7 @@ from backend.jumuiya.elimu.permissions import (
     has_permission,
     normalize_responsibilities,
     role_label,
+    membership_view,
 )
 from backend.jumuiya.elimu.staff.models import membership_doc
 from backend.jumuiya.elimu.staff.schemas import invite_payload
@@ -13,6 +14,22 @@ from backend.jumuiya.elimu.staff.schemas import invite_payload
 
 def test_registrar_role_label_recognizes_director_of_studies_as_common_title():
     assert role_label("registrar") == "Registrar / Director of Studies"
+
+
+def test_membership_view_includes_duty_permissions_and_staff_appointments():
+    view = membership_view({
+        "role": "teacher",
+        "status": "active",
+        "school_id": "school-1",
+        "user_id": "staff-1",
+        "responsibilities": [RESPONSIBILITY_DIRECTOR_OF_STUDIES],
+        "is_teaching_staff": True,
+    })
+
+    assert "teacher_assignments.manage" in view["permissions"]
+    assert "cbc.update" in view["permissions"]
+    assert view["responsibilities"] == [RESPONSIBILITY_DIRECTOR_OF_STUDIES]
+    assert view["is_teaching_staff"] is True
 
 
 def test_teacher_can_hold_registrar_duty_without_becoming_a_registrar_membership():
