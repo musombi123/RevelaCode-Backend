@@ -183,6 +183,8 @@ PERMISSIONS = frozenset(
         "examinations.notify",
         "examinations.coordinate",
         "examinations.moderate",
+        "examinations.authorize",
+        "examinations.print",
 
         # -----------------------------------------------------
         # FEES
