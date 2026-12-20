@@ -17,6 +17,7 @@ from backend.ai_gateway.context import get_ai_context
 from backend.ai_gateway.permissions import authorize_ai_request
 
 from backend.ai_gateway.biashara import run_biashara_operation
+from backend.ai_gateway.elimu import run_elimu_operation
 from backend.jumuiya.core.errors import APIError
 
 ai_gateway_bp = Blueprint(
@@ -355,3 +356,34 @@ def domain_context(domain):
             "data": context,
         }
     ), 200
+
+@ai_gateway_bp.post("/elimu/intelligence")
+def elimu_intelligence():
+    """Internal RevelaAI -> Elimu read-only operational bridge."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        raise APIError("JSON request body is required.", 400, "invalid_json")
+
+    user_id = str(data.get("user_id") or data.get("userId") or "").strip()
+    if not user_id:
+        raise APIError("user_id is required.", 422, "missing_user_id")
+
+    authorized, auth_error = authorize_ai_request(request=request, user_id=user_id)
+    if not authorized:
+        return jsonify({"status": "error", "message": auth_error or "Unauthorized"}), 401
+
+    payload = data.get("payload")
+    if not isinstance(payload, dict):
+        payload = {}
+
+    result = run_elimu_operation(
+        user_id=user_id,
+        operation=data.get("operation"),
+        payload=payload,
+    )
+    return jsonify({
+        "status": "success",
+        "source": "revelacode_elimu_authoritative",
+        "domain": "elimu",
+        "data": result,
+    }), 200

@@ -6,12 +6,13 @@ are deliberately excluded from this automatic context contract.
 """
 from __future__ import annotations
 
-from flask import Blueprint
+from flask import Blueprint, request
 
 from backend.jumuiya.core.errors import APIError
+from backend.jumuiya.core.database import collection
 from backend.jumuiya.core.permissions import current_user_id, require_authenticated
 from backend.jumuiya.core.responses import ok
-from backend.jumuiya.elimu.permissions import authorize
+from backend.jumuiya.elimu.permissions import authorize, MEMBERS, SCHOOLS
 from backend.jumuiya.elimu.staff import services as staff_services
 from backend.jumuiya.elimu.timetable import services as timetable_services
 
@@ -28,27 +29,78 @@ def _pick(source: dict, keys: tuple[str, ...]) -> dict:
     }
 
 
+def _authorized_school_options(user_id: str) -> list[dict]:
+    """Return only active school memberships owned by or assigned to this user."""
+    options: dict[str, dict] = {}
+    memberships = collection(MEMBERS).find({
+        "user_id": str(user_id),
+        "status": "active",
+        "school_id": {"$exists": True, "$nin": ["", None]},
+    })
+    for member in memberships:
+        school_id = str(member.get("school_id") or "").strip()
+        if not school_id:
+            continue
+        school = staff_services._school_document(school_id) or {}
+        if str(school.get("status") or "active").strip().lower() != "active":
+            continue
+        options[school_id] = {
+            "school_id": school_id,
+            "school_name": str(school.get("name") or school.get("school_name") or "School"),
+            "role": str(member.get("role") or ""),
+        }
+
+    owned_schools = collection(SCHOOLS).find({
+        "owner_user_id": str(user_id),
+        "status": "active",
+    })
+    for school in owned_schools:
+        school_id = str(school.get("_id") or "").strip()
+        if school_id:
+            options.setdefault(school_id, {
+                "school_id": school_id,
+                "school_name": str(school.get("name") or school.get("school_name") or "School"),
+                "role": "owner",
+            })
+    return sorted(options.values(), key=lambda item: item["school_name"].casefold())
+
+
 @ai_context_bp.get("/ai-context")
 @require_authenticated
 def current_user_ai_context():
     """Return verified, caller-scoped Elimu context for RevelaAI."""
     uid = str(current_user_id())
 
-    try:
-        # Resolve the active tenant membership and its authoritative role.
-        member = authorize(uid, "teacher_assignments.view")
-    except APIError as exc:
-        if exc.code in {
-            "elimu_membership_required",
-            "elimu_membership_inactive",
-            "permission_denied",
-        }:
-            return ok({
-                "available": False,
-                "domain": "elimu",
-                "reason": "no_authorized_elimu_membership",
-            })
-        raise
+    requested_school_id = str(request.args.get("school_id") or "").strip()
+    school_options = _authorized_school_options(uid)
+
+    if requested_school_id:
+        member = authorize(uid, "school.view", requested_school_id)
+    elif len(school_options) > 1:
+        return ok({
+            "available": False,
+            "domain": "elimu",
+            "reason": "active_school_required",
+            "school_options": school_options,
+            "scope": "active_memberships_only",
+        })
+    elif len(school_options) == 1:
+        member = authorize(uid, "school.view", school_options[0]["school_id"])
+    else:
+        try:
+            member = authorize(uid, "school.view")
+        except APIError as exc:
+            if exc.code in {
+                "elimu_membership_required",
+                "elimu_membership_inactive",
+                "permission_denied",
+            }:
+                return ok({
+                    "available": False,
+                    "domain": "elimu",
+                    "reason": "no_authorized_elimu_membership",
+                })
+            raise
 
     school_id = str(member.get("school_id") or "")
     if not school_id:
@@ -74,10 +126,11 @@ def current_user_ai_context():
     assignments: list[dict] = []
     timetable: list[dict] = []
     if role == "teacher":
-        assignment_result = staff_services.list_assignments(uid, uid)
+        authorize(uid, "teacher_assignments.view", school_id)
+        assignment_result = staff_services.list_assignments(uid, uid, school_id=school_id)
         timetable_result = {"entries": []}
         try:
-            timetable_result = timetable_services.view_for_teacher(uid)
+            timetable_result = timetable_services.view_for_teacher(uid, school_id=school_id)
         except APIError as exc:
             if exc.code != "permission_denied":
                 raise
