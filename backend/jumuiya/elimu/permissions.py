@@ -58,7 +58,7 @@ ROLE_LABELS = {
     ROLE_OWNER: "School Owner",
     ROLE_PRINCIPAL: "School Principal",
     ROLE_BURSAR: "Bursar",
-    ROLE_REGISTRAR: "Registrar",
+    ROLE_REGISTRAR: "Registrar / Director of Studies",
     ROLE_TEACHER: "Teacher",
     ROLE_STOREKEEPER: "Storekeeper",
     ROLE_LIBRARIAN: "School Librarian",
@@ -85,8 +85,9 @@ ROLE_DESCRIPTIONS = {
         "receipt reconciliation, and financial reports."
     ),
     ROLE_REGISTRAR: (
-        "Student records, classes, academic administration, "
-        "teacher assignments and timetable management."
+        "Academic administration covering student records, classes, "
+        "teacher assignments, examinations and timetable management. "
+        "This office is commonly titled Registrar or Director of Studies."
     ),
     ROLE_TEACHER: (
         "Teaching, attendance, lessons, assignments, assessments, "
@@ -587,7 +588,7 @@ RESPONSIBILITIES = (
 )
 
 RESPONSIBILITY_LABELS = {
-    RESPONSIBILITY_REGISTRAR: "Registrar",
+    RESPONSIBILITY_REGISTRAR: "Registrar / Director of Studies",
     RESPONSIBILITY_DIRECTOR_OF_STUDIES: "Director of Studies",
     RESPONSIBILITY_DEPUTY_PRINCIPAL: "Deputy Principal",
     RESPONSIBILITY_DEPUTY_HEAD_TEACHER: "Deputy Head Teacher",
