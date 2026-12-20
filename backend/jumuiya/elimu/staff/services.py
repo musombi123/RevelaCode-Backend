@@ -2959,7 +2959,7 @@ def list_assignments(
 
     has_schoolwide_academic_duty = bool(
         set(member.get("responsibilities") or ())
-        & {"registrar", "director_of_studies", "deputy_principal", "deputy_head_teacher"}
+        & {"registrar", "director_of_studies", "deputy_principal", "deputy_head_teacher", "exam_coordinator"}
     )
     if requester_role == ROLE_TEACHER and not has_schoolwide_academic_duty:
 
