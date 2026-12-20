@@ -444,6 +444,8 @@ def _invitation_snapshot(document: Mapping[str, Any] | None) -> dict:
         "email": data.get("email"),
         "display_name": identity.get("display_name") or identity.get("preferred_name") or "",
         "role": data.get("role"),
+        "responsibilities": data.get("responsibilities", []),
+        "is_teaching_staff": bool(data.get("is_teaching_staff", data.get("role") == ROLE_TEACHER)),
         "status": data.get("status"),
         "email_status": data.get("email_status", "pending"),
         "email_error": data.get("email_error"),
@@ -1905,6 +1907,8 @@ def update_staff(
                 409,
                 "active_teacher_assignments_exist",
             )
+
+    updates["is_teaching_staff"] = teaching_enabled
 
     if role_changed and not teaching_enabled:
 
