@@ -15,6 +15,9 @@ from backend.jumuiya.elimu.permissions import (
     ROLE_LIBRARIAN,
     ROLE_EXAM_COORDINATOR,
     ROLE_PERMISSIONS,
+    RESPONSIBILITIES,
+    RESPONSIBILITY_PERMISSIONS,
+    normalize_responsibilities,
 )
 
 from .models import (
@@ -503,10 +506,18 @@ def _staff_role(
     return role
 
 
+def _responsibilities(value: Any) -> list[str]:
+    try:
+        return normalize_responsibilities(value)
+    except ValueError as exc:
+        raise ValueError(str(exc)) from exc
+
+
 def _permissions(
     value: Any,
     *,
     role: str,
+    responsibilities: Any = None,
     strict_role_check: bool = True,
 ) -> list[str]:
     permissions = _normalize_list(
@@ -537,12 +548,9 @@ def _permissions(
     if not strict_role_check:
         return permissions
 
-    allowed_for_role = set(
-        ROLE_PERMISSIONS.get(
-            role,
-            set(),
-        )
-    )
+    allowed_for_role = set(ROLE_PERMISSIONS.get(role, set()))
+    for responsibility in _responsibilities(responsibilities):
+        allowed_for_role.update(RESPONSIBILITY_PERMISSIONS[responsibility])
 
     outside_role = [
         permission
@@ -1377,28 +1385,23 @@ def invite_payload(
             "user_id or email is required."
         )
 
-    assigned_class_ids = _class_ids(
-        data.get(
-            "assigned_class_ids",
-            [],
-        )
+    assigned_class_ids = _class_ids(data.get("assigned_class_ids", []))
+    responsibilities = _responsibilities(data.get("responsibilities", []))
+    teaching_input = data.get("teaching") if isinstance(data.get("teaching"), dict) else {}
+    is_teaching_staff = _bool(
+        data.get("is_teaching_staff"),
+        name="is_teaching_staff",
+        default=(role == ROLE_TEACHER or bool(assigned_class_ids)
+                 or bool(teaching_input.get("subjects"))
+                 or bool(teaching_input.get("learning_area_ids") or teaching_input.get("learning_areas"))),
     )
-
-    if (
-        assigned_class_ids
-        and role != ROLE_TEACHER
-    ):
-        raise ValueError(
-            "assigned_class_ids may only be "
-            "provided for teachers."
-        )
+    if assigned_class_ids and not is_teaching_staff:
+        raise ValueError("Teaching class assignments require is_teaching_staff.")
 
     permissions = _permissions(
-        data.get(
-            "permissions",
-            [],
-        ),
+        data.get("permissions", []),
         role=role,
+        responsibilities=responsibilities,
     )
 
     profile = profile_payload(
@@ -1421,11 +1424,9 @@ def invite_payload(
         "user_id": user_id,
         "email": email,
         "role": role,
-
-        "assigned_class_ids": (
-            assigned_class_ids
-        ),
-
+        "responsibilities": responsibilities,
+        "is_teaching_staff": is_teaching_staff,
+        "assigned_class_ids": assigned_class_ids,
         "permissions": permissions,
 
         "identity": profile[
@@ -1497,6 +1498,16 @@ def update_payload(
         ] = new_role
 
     # -----------------------------------------------------
+    # Additional responsibilities and teaching eligibility
+    # -----------------------------------------------------
+
+    if "responsibilities" in data:
+        output["responsibilities"] = _responsibilities(data.get("responsibilities"))
+
+    if "is_teaching_staff" in data:
+        output["is_teaching_staff"] = _bool(data.get("is_teaching_staff"), name="is_teaching_staff", default=False)
+
+    # -----------------------------------------------------
     # Permissions
     # -----------------------------------------------------
 
@@ -1508,11 +1519,10 @@ def update_payload(
 
         if new_role is not None:
 
-            output[
-                "permissions"
-            ] = _permissions(
+            output["permissions"] = _permissions(
                 permissions,
                 role=new_role,
+                responsibilities=output.get("responsibilities", []),
             )
 
         else:
