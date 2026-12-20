@@ -42,6 +42,8 @@ def _authorized_school_options(user_id: str) -> list[dict]:
         if not school_id:
             continue
         school = staff_services._school_document(school_id) or {}
+        if str(school.get("status") or "active").strip().lower() != "active":
+            continue
         options[school_id] = {
             "school_id": school_id,
             "school_name": str(school.get("name") or school.get("school_name") or "School"),
