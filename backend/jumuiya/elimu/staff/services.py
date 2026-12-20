@@ -2661,10 +2661,34 @@ def assign_teacher(
     # Assignment document
     # -----------------------------------------------------
 
+    is_class_teacher = bool(payload.get("is_class_teacher", False))
+
+    # A class has one active class-teacher assignment at a time.
+    # Demote any previous assignment in this school/class before
+    # promoting the selected teacher; the historical assignment remains.
+    if is_class_teacher and status == "active":
+        collection(ASSIGNMENTS).update_many(
+            {
+                "school_id": school_id,
+                "class_id": class_id,
+                "teacher_user_id": {"$ne": teacher_user_id},
+                "status": "active",
+                "is_class_teacher": True,
+            },
+            {
+                "$set": {
+                    "is_class_teacher": False,
+                    "updated_at": timestamp,
+                }
+            },
+        )
+
     assignment_update = {
         "school_id": school_id,
         "teacher_user_id": teacher_user_id,
         "class_id": class_id,
+
+        "is_class_teacher": is_class_teacher and status == "active",
 
         "class_name": _class_name(
             class_document

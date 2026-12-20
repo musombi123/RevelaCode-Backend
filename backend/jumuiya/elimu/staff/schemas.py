@@ -1815,6 +1815,12 @@ def assignment_payload(
             "Invalid teacher assignment status."
         )
 
+    is_class_teacher = _bool(
+        data.get("is_class_teacher", False),
+        name="is_class_teacher",
+        default=False,
+    )
+
     return {
         "teacher_user_id": teacher_user_id,
 
@@ -1825,6 +1831,8 @@ def assignment_payload(
         "learning_area_ids": (
             learning_area_ids
         ),
+
+        "is_class_teacher": is_class_teacher,
 
         "status": status,
     }
