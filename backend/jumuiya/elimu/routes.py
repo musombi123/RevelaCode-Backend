@@ -531,6 +531,29 @@ def get_assessment_performance_trends():
     )
 
 
+@elimu_bp.get("/assessments/learner-insights")
+@require_school_account
+def get_assessment_learner_insights():
+    try:
+        page = max(1, int(query_value("page") or 1))
+        page_size = min(200, max(1, int(query_value("page_size") or 50)))
+        threshold = float(query_value("reference_threshold") or 50)
+    except (TypeError, ValueError):
+        raise APIError("Invalid learner-insights pagination or threshold.", 400, "invalid_query")
+
+    return ok(
+        services.assessment_learner_insights(
+            current_user_id(),
+            class_name=query_value("class_name"),
+            subject=query_value("subject"),
+            academic_year=query_value("academic_year"),
+            page=page,
+            page_size=page_size,
+            reference_threshold=threshold,
+        )
+    )
+
+
 @elimu_bp.get("/assessments")
 @require_school_account
 def get_assessments():
