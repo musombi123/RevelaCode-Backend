@@ -661,6 +661,7 @@ def effective_permissions(
     role: str,
     custom: Iterable[str] | None = None,
     responsibilities: Iterable[str] | None = None,
+    is_teaching_staff: bool = False,
 ) -> set[str]:
     """
     Calculate the effective permissions for a membership.
@@ -680,6 +681,8 @@ def effective_permissions(
 
     defaults = role_permissions(normalized_role)
     defaults.update(responsibility_permissions(responsibilities))
+    if is_teaching_staff or normalized_role == ROLE_TEACHER:
+        defaults.update(role_permissions(ROLE_TEACHER))
 
     if custom is None:
         return defaults
@@ -725,6 +728,7 @@ def has_permission(
         role,
         member.get("permissions"),
         member.get("responsibilities"),
+        bool(member.get("is_teaching_staff", role == ROLE_TEACHER)),
     )
 
     return normalized_permission in permissions
