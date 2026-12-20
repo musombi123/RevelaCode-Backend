@@ -72,3 +72,73 @@ def test_duplicate_alias_headers_are_not_suggested_as_a_single_field():
     )
 
     assert suggestions == {"ADM NO": "admission_number"}
+
+
+
+def test_assessment_headers_map_common_school_marks_exports():
+    source = {
+        "ADM NO": "JA-001",
+        "Exam Name": "Term 1 Mathematics",
+        "Learning Area": "Mathematics",
+        "Exam Type": "End of Term",
+        "Academic Year": "2027",
+        "Term Name": "Term 1",
+        "Exam Date": "2027-03-20",
+        "Marks Obtained": 78,
+        "Total Marks": 100,
+        "Teacher Remarks": "Good progress",
+    }
+
+    normalized = normalize_record(source, entity_type="assessments")
+
+    assert normalized["admission_number"] == "JA-001"
+    assert normalized["assessment_name"] == "Term 1 Mathematics"
+    assert normalized["subject"] == "Mathematics"
+    assert normalized["assessment_type"] == "End of Term"
+    assert normalized["academic_year"] == 2027
+    assert normalized["term"] == "Term 1"
+    assert normalized["assessment_date"].isoformat() == "2027-03-20"
+    assert normalized["score"] == 78
+    assert normalized["max_score"] == 100
+    assert normalized["remarks"] == "Good progress"
+
+
+def test_assessment_canonical_fields_take_precedence_over_aliases():
+    normalized = normalize_record(
+        {
+            "score": 74,
+            "Marks Obtained": 68,
+            "assessment_name": "Canonical assessment",
+            "Exam Name": "Alias assessment",
+        },
+        entity_type="assessments",
+    )
+
+    assert normalized["score"] == 74
+    assert normalized["assessment_name"] == "Canonical assessment"
+    assert "Marks Obtained" not in normalized
+    assert "Exam Name" not in normalized
+
+
+def test_conflicting_assessment_mark_columns_are_rejected():
+    try:
+        apply_known_field_aliases(
+            "assessments",
+            {"Marks Obtained": 72, "Score Obtained": 81},
+        )
+    except ValueError as exc:
+        assert "Multiple source columns" in str(exc)
+    else:
+        raise AssertionError("Conflicting marks columns must not be silently merged.")
+
+
+def test_ambiguous_assessment_headers_remain_unmapped():
+    suggestions = suggest_field_mappings(
+        "assessments",
+        ["Total", "Result", "Position", "Marks Obtained", "Maximum Score"],
+    )
+
+    assert suggestions == {
+        "Marks Obtained": "score",
+        "Maximum Score": "max_score",
+    }

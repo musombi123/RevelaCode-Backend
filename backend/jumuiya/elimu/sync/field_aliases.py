@@ -69,8 +69,57 @@ STUDENT_FIELD_ALIASES: dict[str, str] = {
     "enrollmentstatus": "status",
 }
 
+ASSESSMENT_FIELD_ALIASES: dict[str, str] = {
+    # Learner identity. Admission number is preferred for spreadsheet imports;
+    # the authenticated sync layer resolves it to the school's student record.
+    "admno": "admission_number",
+    "admissionno": "admission_number",
+    "admissionnumber": "admission_number",
+    "studentadmissionnumber": "admission_number",
+    "learneradmissionnumber": "admission_number",
+    # Assessment identity and academic context.
+    "assessmentname": "assessment_name",
+    "examname": "assessment_name",
+    "testname": "assessment_name",
+    "assessmenttitle": "assessment_name",
+    "assessmenttype": "assessment_type",
+    "examtype": "assessment_type",
+    "subjectname": "subject",
+    "learningarea": "subject",
+    "learningareaname": "subject",
+    "academicyear": "academic_year",
+    "schoolyear": "academic_year",
+    "termname": "term",
+    "assessmentterm": "term",
+    "examdate": "assessment_date",
+    "assessmentdate": "assessment_date",
+    "dateofassessment": "assessment_date",
+    # Marks. Keep "total" and other ambiguous headings unmapped.
+    "mark": "score",
+    "marks": "score",
+    "marksscored": "score",
+    "marksobtained": "score",
+    "score": "score",
+    "scoreobtained": "score",
+    "rawscore": "score",
+    "maxmarks": "max_score",
+    "maximummarks": "max_score",
+    "maximumscore": "max_score",
+    "maxscore": "max_score",
+    "totalmarks": "max_score",
+    "totalpossiblemarks": "max_score",
+    "outof": "max_score",
+    "percentage": "percentage",
+    "grade": "grade",
+    "performancelevel": "competency_level",
+    "competencylevel": "competency_level",
+    "remarks": "remarks",
+    "teacherremarks": "remarks",
+}
+
 ENTITY_FIELD_ALIASES: dict[str, dict[str, str]] = {
     "students": STUDENT_FIELD_ALIASES,
+    "assessments": ASSESSMENT_FIELD_ALIASES,
 }
 
 
