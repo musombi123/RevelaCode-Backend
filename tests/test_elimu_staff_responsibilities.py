@@ -91,6 +91,7 @@ def test_invitation_supports_teaching_and_administrative_duty_on_one_membership(
         "email": "teacher@example.org",
         "role": "teacher",
         "responsibilities": [RESPONSIBILITY_REGISTRAR],
+        "is_teaching_staff": False,
         "teaching": {"subjects": ["Mathematics"]},
     })
 
