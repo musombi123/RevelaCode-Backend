@@ -18,6 +18,7 @@ from backend.jumuiya.elimu.permissions import (
     ROLE_TEACHER,
     ROLE_STOREKEEPER,
     ROLE_LIBRARIAN,
+    ROLE_EXAM_COORDINATOR,
 )
 
 
@@ -49,6 +50,7 @@ ROLES = (
     ROLE_TEACHER,
     ROLE_STOREKEEPER,
     ROLE_LIBRARIAN,
+    ROLE_EXAM_COORDINATOR,
 )
 
 

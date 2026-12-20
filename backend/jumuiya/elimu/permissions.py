@@ -40,6 +40,7 @@ ROLE_REGISTRAR = "registrar"
 ROLE_TEACHER = "teacher"
 ROLE_STOREKEEPER = "storekeeper"
 ROLE_LIBRARIAN = "librarian"
+ROLE_EXAM_COORDINATOR = "exam_coordinator"
 
 ROLES = (
     ROLE_OWNER,
@@ -49,6 +50,7 @@ ROLES = (
     ROLE_TEACHER,
     ROLE_STOREKEEPER,
     ROLE_LIBRARIAN,
+    ROLE_EXAM_COORDINATOR,
 )
 
 
@@ -60,6 +62,7 @@ ROLE_LABELS = {
     ROLE_TEACHER: "Teacher",
     ROLE_STOREKEEPER: "Storekeeper",
     ROLE_LIBRARIAN: "School Librarian",
+    ROLE_EXAM_COORDINATOR: "Examination Coordinator",
 }
 
 
@@ -94,6 +97,9 @@ ROLE_DESCRIPTIONS = {
     ),
     ROLE_LIBRARIAN: (
         "School library catalogue, book circulation, and loan records only."
+    ),
+    ROLE_EXAM_COORDINATOR: (
+        "Coordinates examination calendars, teacher notifications, question collection, moderation and readiness. Final examination authorization and printing remain with the Registrar or another explicitly authorized school officer."
     ),
 }
 
@@ -172,6 +178,11 @@ PERMISSIONS = frozenset(
         "assessments.view",
         "assessments.create",
         "assessments.update",
+        "examinations.view",
+        "examinations.schedule",
+        "examinations.notify",
+        "examinations.coordinate",
+        "examinations.moderate",
 
         # -----------------------------------------------------
         # FEES
@@ -410,6 +421,27 @@ ROLE_PERMISSIONS = {
         "school.view",
         "library.view",
         "library.manage",
+    },
+
+    ROLE_EXAM_COORDINATOR: {
+        "school.view",
+        "staff.view",
+        "students.view",
+        "classes.view",
+        "subjects.view",
+        "teacher_assignments.view",
+        "lessons.view",
+        "cbc.view",
+        "assessments.view",
+        "examinations.view",
+        "examinations.schedule",
+        "examinations.notify",
+        "examinations.coordinate",
+        "examinations.moderate",
+        "calendar.view",
+        "calendar.manage",
+        "timetable.view",
+        "reports.view",
     },
 
 }
