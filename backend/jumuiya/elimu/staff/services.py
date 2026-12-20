@@ -2565,11 +2565,11 @@ def assign_teacher(
         allow_owner_fallback=False,
     )
 
-    if not teacher_membership:
+    if not teacher_membership or not _teacher_is_active(teacher_membership):
         raise APIError(
-            "Teacher is not a member of this school.",
+            "An active teaching-enabled staff membership is required.",
             422,
-            "teacher_not_member",
+            "teacher_required",
         )
 
     teacher = (
@@ -2579,7 +2579,7 @@ def assign_teacher(
             {
                 "school_id": school_id,
                 "user_id": teacher_user_id,
-                "role": ROLE_TEACHER,
+                "$or": [{"role": ROLE_TEACHER}, {"is_teaching_staff": True}],
                 "status": "active",
             }
         )
@@ -3068,7 +3068,7 @@ def list_teachers(
         .find(
             {
                 "school_id": school_id,
-                "role": ROLE_TEACHER,
+                "$or": [{"role": ROLE_TEACHER}, {"is_teaching_staff": True}],
                 "status": "active",
             }
         )
@@ -3176,7 +3176,7 @@ def rebuild_teacher_scopes(
         ).find(
             {
                 "school_id": school_id,
-                "role": ROLE_TEACHER,
+                "$or": [{"role": ROLE_TEACHER}, {"is_teaching_staff": True}],
             },
             {
                 "_id": 1,
