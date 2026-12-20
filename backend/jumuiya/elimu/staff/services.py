@@ -621,22 +621,10 @@ def _teacher_reference(
         )
 
 
-def _teacher_is_active(
-    staff: Mapping[str, Any],
-) -> bool:
+def _teacher_is_active(staff: Mapping[str, Any]) -> bool:
     return (
-        normalize_text(
-            staff.get(
-                "role"
-            )
-        ).lower()
-        == ROLE_TEACHER
-        and normalize_text(
-            staff.get(
-                "status"
-            )
-        ).lower()
-        == "active"
+        bool(staff.get("is_teaching_staff", staff.get("role") == ROLE_TEACHER))
+        and normalize_text(staff.get("status")).lower() == "active"
     )
 
 
@@ -1602,7 +1590,7 @@ def request_staff_change(user_id: Any, staff_user_id: Any, payload: dict) -> dic
 
         if "assigned_class_ids" in payload:
             class_ids = normalize_class_ids(payload.get("assigned_class_ids"))
-            if class_ids and normalize_text(target.get("role")).lower() != ROLE_TEACHER:
+            if class_ids and not _teacher_is_active(target):
                 raise APIError("Only a teacher can be assigned to classes.", 422, "teacher_class_scope_invalid")
             for class_id in class_ids:
                 _require_school_class(school_id, class_id)
@@ -1855,11 +1843,11 @@ def update_staff(
             )
         )
 
-        if (
-            class_ids
-            and new_role
-            != ROLE_TEACHER
-        ):
+        teaching_enabled = bool(updates.get(
+            "is_teaching_staff",
+            document.get("is_teaching_staff", current_role == ROLE_TEACHER),
+        )) or new_role == ROLE_TEACHER
+        if class_ids and not teaching_enabled:
             raise APIError(
                 "Only teachers may have assigned classes.",
                 422,
@@ -1899,18 +1887,26 @@ def update_staff(
     # Role transition away from Teacher
     # -----------------------------------------------------
 
-    role_changed = (
-        new_role
-        != current_role
-    )
+    role_changed = new_role != current_role
+    teaching_enabled = bool(updates.get(
+        "is_teaching_staff",
+        document.get("is_teaching_staff", current_role == ROLE_TEACHER),
+    )) or new_role == ROLE_TEACHER
 
-    if (
-        role_changed
-        and current_role
-        == ROLE_TEACHER
-        and new_role
-        != ROLE_TEACHER
-    ):
+    if "is_teaching_staff" in updates and not updates["is_teaching_staff"]:
+        active_assignments = collection(ASSIGNMENTS).count_documents({
+            "school_id": school_id,
+            "teacher_user_id": target_user_id,
+            "status": "active",
+        })
+        if active_assignments:
+            raise APIError(
+                "Deactivate active teaching assignments before removing teaching eligibility.",
+                409,
+                "active_teacher_assignments_exist",
+            )
+
+    if role_changed and not teaching_enabled:
 
         updates[
             "assigned_class_ids"
@@ -2096,8 +2092,7 @@ def update_staff(
     # Rebuild teacher scope from assignments after any
     # teacher membership mutation.
     if (
-        new_role
-        == ROLE_TEACHER
+        teaching_enabled
         and new_status
         == "active"
     ):
