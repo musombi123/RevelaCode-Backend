@@ -645,6 +645,84 @@ def import_status(user_id: Any, import_id: str) -> dict[str, Any]:
     return _manifest_view(_get_manifest(school_id, _text(import_id)))
 
 
+def _bounded_int(value: Any, default: int, minimum: int, maximum: int) -> int:
+    try:
+        return min(maximum, max(minimum, int(value)))
+    except (TypeError, ValueError):
+        return default
+
+
+def import_batch_details(
+    user_id: Any,
+    import_id: str,
+    *,
+    offset: int = 0,
+    limit: int = 20,
+) -> dict[str, Any]:
+    """Return paginated, school-scoped batch outcomes without source-row PII."""
+    school_id = _authorize_school(user_id)
+    manifest = _get_manifest(school_id, _text(import_id))
+    safe_offset = _bounded_int(offset, 0, 0, 50000)
+    safe_limit = _bounded_int(limit, 20, 1, 50)
+    query = {"import_id": _text(import_id), "school_id": school_id}
+    total = collection(IMPORT_BATCHES).count_documents(query)
+    batches = list(
+        collection(IMPORT_BATCHES)
+        .find(query, {
+            "_id": 0,
+            "sequence": 1,
+            "entity_type": 1,
+            "status": 1,
+            "record_count": 1,
+            "attempts": 1,
+            "last_error": 1,
+            "result.record_results": 1,
+            "result.total": 1,
+            "result.created": 1,
+            "result.updated": 1,
+            "result.conflicts": 1,
+            "result.errors": 1,
+            "result.successful": 1,
+            "result.failed": 1,
+            "updated_at": 1,
+            "completed_at": 1,
+        })
+        .sort("sequence", 1)
+        .skip(safe_offset)
+        .limit(safe_limit)
+    )
+    return {
+        "import_id": manifest.get("import_id"),
+        "status": manifest.get("status"),
+        "offset": safe_offset,
+        "limit": safe_limit,
+        "total_batches": total,
+        "has_more": safe_offset + len(batches) < total,
+        "batches": batches,
+    }
+
+
+def _safe_record_results(result: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Keep row-level outcomes useful while never returning source record values."""
+    raw_items = result.get("items")
+    if not isinstance(raw_items, list):
+        return []
+    safe_items: list[dict[str, Any]] = []
+    for item in raw_items[:MAX_BATCH_RECORDS]:
+        if not isinstance(item, Mapping):
+            continue
+        row = _bounded_int(item.get("index"), 0, 0, MAX_BATCH_RECORDS - 1) + 1
+        status = _text(item.get("status"))[:40] or "unknown"
+        entry: dict[str, Any] = {"row": row, "status": status}
+        fields = item.get("fields")
+        if isinstance(fields, list):
+            entry["fields"] = [_text(field)[:80] for field in fields[:30] if _text(field)]
+        if status == "error":
+            entry["error"] = _text(item.get("error"))[:600] or "The row could not be processed."
+        safe_items.append(entry)
+    return safe_items
+
+
 def _counts(result: Mapping[str, Any], key: str) -> int:
     try:
         return max(0, int(result.get(key, 0) or 0))
@@ -708,6 +786,7 @@ def process_next_batch(user_id: Any, import_id: str, *, retry_failed: bool = Fal
                 "updated": _counts(result, "updated") + _counts(result, "merged"),
                 "conflicts": _counts(result, "conflicts"), "errors": _counts(result, "errors"),
                 "successful": _counts(result, "successful"), "failed": _counts(result, "failed"),
+                "record_results": _safe_record_results(result),
             }}, "$unset": {"last_error": ""}},
         )
         collection(IMPORTS).update_one(
