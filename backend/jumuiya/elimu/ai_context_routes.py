@@ -119,13 +119,13 @@ def current_user_ai_context():
     institution["school_id"] = school_id
 
     safe_member = _pick(member, (
-        "user_id", "role", "status", "department", "subjects",
-        "assigned_class_ids", "learning_area_ids",
+        "user_id", "role", "responsibilities", "is_teaching_staff",
+        "status", "department", "subjects", "assigned_class_ids", "learning_area_ids",
     ))
 
     assignments: list[dict] = []
     timetable: list[dict] = []
-    if role == "teacher":
+    if bool(member.get("is_teaching_staff", role == "teacher")):
         authorize(uid, "teacher_assignments.view", school_id)
         assignment_result = staff_services.list_assignments(uid, uid, school_id=school_id)
         timetable_result = {"entries": []}
