@@ -142,3 +142,29 @@ def test_ambiguous_assessment_headers_remain_unmapped():
         "Marks Obtained": "score",
         "Maximum Score": "max_score",
     }
+
+
+def test_assessment_academic_year_is_normalized_to_string():
+    normalized = normalize_record(
+        {
+            "Academic Year": 2027,
+            "Exam Name": "Term 1 Mathematics",
+            "Marks Obtained": 78,
+        },
+        entity_type="assessments",
+    )
+
+    assert normalized["academic_year"] == "2027"
+    assert isinstance(normalized["academic_year"], str)
+
+
+def test_assessment_academic_year_string_is_preserved():
+    normalized = normalize_record(
+        {
+            "academic_year": "2026/2027",
+            "score": 78,
+        },
+        entity_type="assessments",
+    )
+
+    assert normalized["academic_year"] == "2026/2027"

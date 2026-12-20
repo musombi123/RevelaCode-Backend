@@ -477,6 +477,12 @@ def normalize_record(
             field_mappings,
         )
 
+        # Assessment list/report filters use academic_year as a string.
+        # Spreadsheet scalar parsing may turn values such as 2027 into int;
+        # normalize the domain field here so imported records remain queryable.
+        if canonical == "assessments" and normalized_source.get("academic_year") is not None:
+            normalized_source["academic_year"] = str(normalized_source["academic_year"]).strip()
+
     return normalize(
         normalized_source
     )
