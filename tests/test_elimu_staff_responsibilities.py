@@ -24,6 +24,9 @@ def test_teacher_can_hold_registrar_duty_without_becoming_a_registrar_membership
     assert has_permission(member, "examinations.print")
     assert not has_permission(member, "fees.view")
     assert not has_permission(member, "staff.invite")
+    assert not has_permission(member, "school.update")
+    assert not has_permission(member, "classes.delete")
+    assert not has_permission(member, "sync.resolve")
 
 
 def test_registrar_with_teaching_appointment_gets_both_bounded_permission_sets():
