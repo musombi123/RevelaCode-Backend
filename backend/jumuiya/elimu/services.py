@@ -1411,6 +1411,208 @@ def assessments(
     )
 
 
+def assessment_performance(
+    user_id,
+    *,
+    academic_year=None,
+    term=None,
+    class_name=None,
+    subject=None,
+    assessment_name=None,
+    search=None,
+    page=1,
+    page_size=50,
+):
+    """Return a school-scoped, paginated assessment register and live aggregates."""
+    school = _school_document(user_id)
+    query = {"school_id": str(school["_id"])}
+    for key, value in (
+        ("academic_year", academic_year),
+        ("term", term),
+        ("class_name", class_name),
+        ("subject", subject),
+        ("assessment_name", assessment_name),
+    ):
+        if value:
+            query[key] = str(value).strip()
+
+    if search:
+        escaped = str(search).strip()
+        if escaped:
+            import re
+            pattern = {"$regex": re.escape(escaped), "$options": "i"}
+            query["$or"] = [
+                {"student_name": pattern},
+                {"admission_number": pattern},
+                {"class_name": pattern},
+                {"subject": pattern},
+                {"assessment_name": pattern},
+            ]
+
+    page = max(1, int(page or 1))
+    page_size = min(200, max(1, int(page_size or 50)))
+    assessments_collection = collection(ASSESSMENTS)
+    total = assessments_collection.count_documents(query)
+    records = _many(
+        assessments_collection.find(query)
+        .sort([("created_at", -1), ("student_name", 1)])
+        .skip((page - 1) * page_size)
+        .limit(page_size)
+    )
+
+    # Normalize percentages server-side. Legacy records without percentage
+    # are derived from score/max_score; invalid and missing marks stay null.
+    percentage_stage = {
+        "$addFields": {
+            "_analysis_percentage": {
+                "$ifNull": [
+                    {"$convert": {
+                        "input": "$percentage",
+                        "to": "double",
+                        "onError": None,
+                        "onNull": None,
+                    }},
+                    {"$cond": [
+                        {"$and": [
+                            {"$ne": ["$score", None]},
+                            {"$gt": [
+                                {"$convert": {
+                                    "input": "$max_score",
+                                    "to": "double",
+                                    "onError": 0,
+                                    "onNull": 0,
+                                }},
+                                0,
+                            ]},
+                        ]},
+                        {"$multiply": [
+                            {"$divide": [
+                                {"$convert": {
+                                    "input": "$score",
+                                    "to": "double",
+                                    "onError": 0,
+                                    "onNull": 0,
+                                }},
+                                {"$convert": {
+                                    "input": "$max_score",
+                                    "to": "double",
+                                    "onError": 0,
+                                    "onNull": 0,
+                                }},
+                            ]},
+                            100,
+                        ]},
+                        None,
+                    ]},
+                ]
+            }
+        }
+    }
+    valid_match = {"$match": {"_analysis_percentage": {"$gte": 0, "$lte": 100}}}
+
+    overall_pipeline = [
+        {"$match": query},
+        percentage_stage,
+        valid_match,
+        {"$group": {
+            "_id": {"$ifNull": ["$student_id", "$admission_number"]},
+            "learner_mean": {"$avg": "$_analysis_percentage"},
+        }},
+        {"$group": {
+            "_id": None,
+            "mean": {"$avg": "$learner_mean"},
+            "learners": {"$sum": 1},
+        }},
+    ]
+    overall_rows = list(assessments_collection.aggregate(overall_pipeline))
+    overall = overall_rows[0] if overall_rows else {}
+
+    class_pipeline = [
+        {"$match": query},
+        percentage_stage,
+        valid_match,
+        {"$group": {
+            "_id": {
+                "class": {"$ifNull": ["$class_name", "Class not recorded"]},
+                "student": {"$ifNull": ["$student_id", "$admission_number"]},
+            },
+            "learner_mean": {"$avg": "$_analysis_percentage"},
+        }},
+        {"$group": {
+            "_id": "$_id.class",
+            "mean": {"$avg": "$learner_mean"},
+            "learners": {"$sum": 1},
+        }},
+        {"$sort": {"mean": -1, "_id": 1}},
+    ]
+    class_stats = list(assessments_collection.aggregate(class_pipeline))
+
+    subject_pipeline = [
+        {"$match": query},
+        percentage_stage,
+        valid_match,
+        {"$group": {
+            "_id": {"$ifNull": ["$subject", "Subject not recorded"]},
+            "mean": {"$avg": "$_analysis_percentage"},
+            "records": {"$sum": 1},
+        }},
+        {"$sort": {"mean": 1, "_id": 1}},
+    ]
+    subject_stats = list(assessments_collection.aggregate(subject_pipeline))
+
+    filter_options = {
+        "academic_years": sorted(
+            [str(value).strip() for value in assessments_collection.distinct("academic_year", {"school_id": str(school["_id"])}) if value],
+            reverse=True,
+        ),
+        "terms": sorted(
+            [str(value).strip() for value in assessments_collection.distinct("term", {"school_id": str(school["_id"])}) if value]
+        ),
+        "classes": sorted(
+            [str(value).strip() for value in assessments_collection.distinct("class_name", {"school_id": str(school["_id"])}) if value]
+        ),
+        "subjects": sorted(
+            [str(value).strip() for value in assessments_collection.distinct("subject", {"school_id": str(school["_id"])}) if value]
+        ),
+        "assessments": sorted(
+            [str(value).strip() for value in assessments_collection.distinct("assessment_name", {"school_id": str(school["_id"])}) if value]
+        ),
+    }
+
+    return {
+        "records": records,
+        "filter_options": filter_options,
+        "pagination": {
+            "page": page,
+            "page_size": page_size,
+            "total": total,
+            "pages": (total + page_size - 1) // page_size,
+            "has_next": page * page_size < total,
+            "has_previous": page > 1,
+        },
+        "analytics": {
+            "overall_mean": round(overall["mean"], 2) if overall.get("mean") is not None else None,
+            "learners_assessed": int(overall.get("learners", 0)),
+            "classes": [
+                {
+                    "class_name": row.get("_id"),
+                    "mean": round(row["mean"], 2) if row.get("mean") is not None else None,
+                    "learners": int(row.get("learners", 0)),
+                }
+                for row in class_stats
+            ],
+            "subjects": [
+                {
+                    "subject": row.get("_id"),
+                    "mean": round(row["mean"], 2) if row.get("mean") is not None else None,
+                    "records": int(row.get("records", 0)),
+                }
+                for row in subject_stats
+            ],
+        },
+    }
+
+
 # =========================================================
 # FEES
 # =========================================================
