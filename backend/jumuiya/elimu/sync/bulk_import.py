@@ -17,7 +17,7 @@ import re
 import secrets
 import zipfile
 from collections import OrderedDict
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import PurePosixPath
 from typing import Any, Mapping
 
@@ -177,6 +177,27 @@ def _migration_entities(document: Any) -> tuple[dict[str, list], list[str]] | No
     return accepted, warnings
 
 
+def _bson_safe_value(value: Any) -> Any:
+    """Recursively convert values that PyMongo cannot encode directly.
+
+    XLSX date-only cells are parsed as datetime.date by openpyxl.
+    BSON supports datetime.datetime but not datetime.date; storing
+    date-only values as ISO-8601 strings preserves their calendar meaning
+    without inventing a timezone or time of day.
+    """
+    if isinstance(value, datetime):
+        return value
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, Mapping):
+        return {
+            key: _bson_safe_value(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [_bson_safe_value(item) for item in value]
+    return value
+
 def _sanitize_record(record: Mapping[str, Any]) -> dict[str, Any]:
     """Strip database-local ids, tenant selectors and account/authorization fields."""
     result = dict(record)
@@ -202,7 +223,7 @@ def _sanitize_record(record: Mapping[str, Any]) -> dict[str, Any]:
             or normalized_key.endswith(("_password", "_token", "_secret"))
         ):
             result.pop(key, None)
-    return result
+    return _bson_safe_value(result)
 
 
 def _normalize_field_mappings(value: Any) -> dict:
