@@ -1321,6 +1321,18 @@ def _ledger_upsert(
             source_record_id
         )
 
+    # A ledger record always has one stable identifier.  Keep the
+    # existing identifier on updates; generate one only for a new
+    # ledger identity.  Do not put record_id in both $set and
+    # $setOnInsert: MongoDB rejects overlapping update paths (code 40).
+    if not document.get("record_id"):
+        document["record_id"] = record_doc(
+            school_id,
+            entity_type,
+            entity_key,
+            safe_payload,
+        )["record_id"]
+
     ledger_collection.update_one(
         {
             "school_id": str(
@@ -1335,21 +1347,6 @@ def _ledger_upsert(
         },
         {
             "$set": document,
-            "$setOnInsert": {
-                "record_id": (
-                    document.get(
-                        "record_id"
-                    )
-                    or record_doc(
-                        school_id,
-                        entity_type,
-                        entity_key,
-                        safe_payload,
-                    )[
-                        "record_id"
-                    ]
-                )
-            },
         },
         upsert=True,
     )
