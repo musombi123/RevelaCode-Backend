@@ -598,7 +598,17 @@ RESPONSIBILITY_LABELS = {
 # inherit the Principal/Owner permission set. The same person can therefore
 # teach while holding an administrative responsibility.
 RESPONSIBILITY_PERMISSIONS = {
-    RESPONSIBILITY_REGISTRAR: set(ROLE_PERMISSIONS[ROLE_REGISTRAR]),
+    RESPONSIBILITY_REGISTRAR: {
+        "school.view", "staff.view", "students.view", "students.create",
+        "students.update", "classes.view", "classes.create", "classes.update",
+        "subjects.view", "teacher_assignments.view", "attendance.view",
+        "lessons.view", "assignments.view", "assessments.view",
+        "examinations.view", "examinations.schedule", "examinations.notify",
+        "examinations.coordinate", "examinations.moderate",
+        "examinations.authorize", "examinations.print", "cbc.view",
+        "calendar.view", "calendar.manage", "timetable.view",
+        "reports.view", "reports.print", "reports.export",
+    },
     RESPONSIBILITY_DIRECTOR_OF_STUDIES: {
         "school.view", "staff.view", "students.view", "classes.view",
         "subjects.view", "subjects.manage", "teacher_assignments.view",
