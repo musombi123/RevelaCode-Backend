@@ -829,6 +829,27 @@ def canonical_record(
             "Canonical record must be an object."
         )
 
+    # Student records must follow the same visibility contract as
+    # records created through the Elimu Student Records service.
+    # That service defaults new students to active, while the sync
+    # mapper previously left status absent. The Student Records API
+    # filters to active students, making successfully imported records
+    # invisible when legacy exports omit a status column.
+    if canonical == "students":
+        student_statuses = {
+            "active",
+            "inactive",
+            "graduated",
+            "transferred",
+            "suspended",
+        }
+        student_status = _text(normalized.get("status")).casefold()
+        normalized["status"] = (
+            student_status
+            if student_status in student_statuses
+            else "active"
+        )
+
     # The trusted service layer may inject school ownership.
     # Never use an external payload to replace an existing school_id.
     if (
