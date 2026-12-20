@@ -2,7 +2,7 @@ from datetime import date, datetime, timezone
 
 from bson import BSON
 
-from backend.jumuiya.elimu.sync.bulk_import import _sanitize_record
+from backend.jumuiya.elimu.sync.bulk_import import _as_utc_datetime, _sanitize_record
 
 
 def test_sanitize_record_converts_excel_date_values_to_iso_dates():
@@ -34,3 +34,25 @@ def test_sanitize_record_converts_dates_inside_tuples_to_bson_safe_lists():
 
     assert normalized["dates"] == ["2020-01-01", "2020-01-02"]
     BSON.encode(normalized)
+
+
+def test_as_utc_datetime_treats_naive_mongodb_datetime_as_utc():
+    stored = datetime(2026, 12, 20, 18, 6)
+
+    normalized = _as_utc_datetime(stored)
+
+    assert normalized == datetime(2026, 12, 20, 18, 6, tzinfo=timezone.utc)
+    assert normalized.tzinfo is timezone.utc
+
+
+def test_as_utc_datetime_converts_aware_datetime_to_utc():
+    from datetime import timedelta
+
+    stored = datetime.fromisoformat("2026-12-20T21:06:00+03:00")
+
+    assert _as_utc_datetime(stored) == datetime(2026, 12, 20, 18, 6, tzinfo=timezone.utc)
+
+
+def test_as_utc_datetime_ignores_non_datetime_values():
+    assert _as_utc_datetime(None) is None
+    assert _as_utc_datetime("2026-12-20T18:06:00Z") is None
