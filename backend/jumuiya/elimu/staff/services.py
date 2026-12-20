@@ -1810,23 +1810,25 @@ def update_staff(
         )
 
     # -----------------------------------------------------
-    # Permissions
+    # Responsibilities and effective permissions
     # -----------------------------------------------------
 
+    if "responsibilities" in updates:
+        try:
+            updates["responsibilities"] = normalize_responsibilities(updates["responsibilities"])
+        except ValueError as exc:
+            raise APIError(str(exc), 422, "invalid_staff_responsibility")
+
+    effective_responsibilities = updates.get(
+        "responsibilities",
+        document.get("responsibilities", []),
+    )
     if "permissions" in updates:
-
-        requested_permissions = updates.get(
-            "permissions"
-        )
-
-        updates[
-            "permissions"
-        ] = sorted(
-            effective_permissions(
-                new_role,
-                requested_permissions,
-            )
-        )
+        updates["permissions"] = sorted(effective_permissions(
+            new_role,
+            updates.get("permissions"),
+            effective_responsibilities,
+        ))
 
     # -----------------------------------------------------
     # Profile updates
