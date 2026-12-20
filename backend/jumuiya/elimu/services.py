@@ -1664,7 +1664,7 @@ def assessment_performance_trends(user_id, *, class_name=None, subject=None, aca
                 "_id": {
                     "year": "$_trend_year",
                     "term": "$_trend_term",
-                    "learner": {"$ifNull": ["$student_id", "$admission_number"]},
+                    "learner": {"$ifNull": ["$student_id", {"$ifNull": ["$admission_number", {"$ifNull": ["$student_name", "$_id"]}]}]},
                     **extra_fields,
                 },
                 "learner_mean": {"$avg": "$_analysis_percentage"},
