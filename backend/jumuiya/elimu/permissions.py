@@ -724,12 +724,16 @@ def has_permission(
     if role not in ROLES:
         return False
 
-    permissions = effective_permissions(
-        role,
-        member.get("permissions"),
-        member.get("responsibilities"),
-        bool(member.get("is_teaching_staff", role == ROLE_TEACHER)),
-    )
+    try:
+        permissions = effective_permissions(
+            role,
+            member.get("permissions"),
+            member.get("responsibilities"),
+            bool(member.get("is_teaching_staff", role == ROLE_TEACHER)),
+        )
+    except ValueError:
+        # Corrupt or unknown duty data must fail closed, never widen access.
+        return False
 
     return normalized_permission in permissions
 
