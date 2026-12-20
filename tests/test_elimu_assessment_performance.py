@@ -32,7 +32,7 @@ class FakeAssessments:
 
     def distinct(self, field, query):
         assert query["school_id"] == "school-1"
-        return {"academic_year": ["2027"], "term": ["Term 1"], "class_name": ["Grade 4"], "subject": ["Mathematics"]}[field]
+        return {"academic_year": ["2027"], "term": ["Term 1"], "class_name": ["Grade 4"], "subject": ["Mathematics"], "assessment_name": ["Term 1 End Term"]}[field]
 
     def aggregate(self, pipeline):
         self.pipeline_calls.append(pipeline)
@@ -57,6 +57,7 @@ def test_assessment_performance_is_school_scoped_and_paginated(monkeypatch):
         term="Term 1",
         class_name="Grade 4",
         subject="Mathematics",
+        assessment_name="Term 1 End Term",
         search="Amina",
         page=2,
         page_size=25,
@@ -81,6 +82,7 @@ def test_assessment_performance_is_school_scoped_and_paginated(monkeypatch):
     assert fake.query["term"] == "Term 1"
     assert fake.query["class_name"] == "Grade 4"
     assert fake.query["subject"] == "Mathematics"
+    assert fake.query["assessment_name"] == "Term 1 End Term"
     assert fake.query["$or"][0]["student_name"]["$regex"] == "Amina"
 
 
