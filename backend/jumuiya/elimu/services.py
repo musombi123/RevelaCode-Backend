@@ -1825,6 +1825,7 @@ def assessment_learner_insights(
             },
             "mean": {"$avg": "$_analysis_percentage"},
             "records": {"$sum": 1},
+            "student_id": {"$first": "$student_id"},
             "student_name": {"$first": "$student_name"},
             "admission_number": {"$first": "$admission_number"},
             "class_name": {"$first": "$class_name"},
@@ -1838,7 +1839,7 @@ def assessment_learner_insights(
         key = row.get("_id") or {}
         learner_key = str(key.get("learner"))
         learner = learners.setdefault(learner_key, {
-            "student_id": learner_key if row.get("student_name") or row.get("admission_number") else None,
+            "student_id": str(row.get("student_id")) if row.get("student_id") is not None else None,
             "student_name": row.get("student_name") or "Name not recorded",
             "admission_number": row.get("admission_number") or "",
             "class_name": row.get("class_name") or "Class not recorded",
