@@ -2114,6 +2114,27 @@ def update_staff(
         )
     )
 
+    if (
+        "responsibilities" in updates
+        or "is_teaching_staff" in payload
+        or "role" in payload
+    ):
+        log_action(
+            requester_user_id,
+            "elimu.staff.appointment_updated",
+            "elimu_staff_membership",
+            target_user_id,
+            {
+                "school_id": school_id,
+                "previous_role": current_role,
+                "current_role": new_role,
+                "previous_responsibilities": document.get("responsibilities", []),
+                "current_responsibilities": (updated or {}).get("responsibilities", []),
+                "previous_is_teaching_staff": bool(document.get("is_teaching_staff", current_role == ROLE_TEACHER)),
+                "current_is_teaching_staff": bool((updated or {}).get("is_teaching_staff", new_role == ROLE_TEACHER)),
+            },
+        )
+
     return _ser(
         updated
     )
