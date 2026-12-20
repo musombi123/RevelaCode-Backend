@@ -183,6 +183,8 @@ PERMISSIONS = frozenset(
         "examinations.notify",
         "examinations.coordinate",
         "examinations.moderate",
+        "examinations.authorize",
+        "examinations.print",
 
         # -----------------------------------------------------
         # FEES
@@ -343,6 +345,13 @@ ROLE_PERMISSIONS = {
         "assignments.view",
 
         "assessments.view",
+        "examinations.view",
+        "examinations.schedule",
+        "examinations.notify",
+        "examinations.coordinate",
+        "examinations.moderate",
+        "examinations.authorize",
+        "examinations.print",
 
         "cbc.view",
 
@@ -563,9 +572,115 @@ def role_permissions(role: str) -> set[str]:
     )
 
 
+RESPONSIBILITY_REGISTRAR = "registrar"
+RESPONSIBILITY_DIRECTOR_OF_STUDIES = "director_of_studies"
+RESPONSIBILITY_DEPUTY_PRINCIPAL = "deputy_principal"
+RESPONSIBILITY_DEPUTY_HEAD_TEACHER = "deputy_head_teacher"
+RESPONSIBILITY_EXAM_COORDINATOR = "exam_coordinator"
+
+RESPONSIBILITIES = (
+    RESPONSIBILITY_REGISTRAR,
+    RESPONSIBILITY_DIRECTOR_OF_STUDIES,
+    RESPONSIBILITY_DEPUTY_PRINCIPAL,
+    RESPONSIBILITY_DEPUTY_HEAD_TEACHER,
+    RESPONSIBILITY_EXAM_COORDINATOR,
+)
+
+RESPONSIBILITY_LABELS = {
+    RESPONSIBILITY_REGISTRAR: "Registrar",
+    RESPONSIBILITY_DIRECTOR_OF_STUDIES: "Director of Studies",
+    RESPONSIBILITY_DEPUTY_PRINCIPAL: "Deputy Principal",
+    RESPONSIBILITY_DEPUTY_HEAD_TEACHER: "Deputy Head Teacher",
+    RESPONSIBILITY_EXAM_COORDINATOR: "Examination Coordinator",
+}
+
+# Additional duties add only their bounded permission ceiling. They never
+# inherit the Principal/Owner permission set. The same person can therefore
+# teach while holding an administrative responsibility.
+RESPONSIBILITY_PERMISSIONS = {
+    RESPONSIBILITY_REGISTRAR: {
+        "school.view", "staff.view", "students.view", "students.create",
+        "students.update", "classes.view", "classes.create", "classes.update",
+        "subjects.view", "teacher_assignments.view", "attendance.view",
+        "lessons.view", "assignments.view", "assessments.view",
+        "examinations.view", "examinations.schedule", "examinations.notify",
+        "examinations.coordinate", "examinations.moderate",
+        "examinations.authorize", "examinations.print", "cbc.view",
+        "calendar.view", "calendar.manage", "timetable.view",
+        "reports.view", "reports.print", "reports.export",
+    },
+    RESPONSIBILITY_DIRECTOR_OF_STUDIES: {
+        "school.view", "staff.view", "students.view", "classes.view",
+        "subjects.view", "subjects.manage", "teacher_assignments.view",
+        "teacher_assignments.manage", "attendance.view", "lessons.view",
+        "lessons.create", "lessons.update", "assignments.view",
+        "assessments.view", "assessments.create", "assessments.update",
+        "examinations.view", "examinations.coordinate", "examinations.moderate",
+        "cbc.view", "cbc.create", "cbc.update", "calendar.view",
+        "calendar.manage", "timetable.view", "timetable.update",
+        "reports.view", "reports.export",
+    },
+    RESPONSIBILITY_DEPUTY_PRINCIPAL: {
+        "school.view", "staff.view", "students.view", "students.update",
+        "classes.view", "classes.create", "classes.update", "subjects.view",
+        "subjects.manage", "teacher_assignments.view", "teacher_assignments.manage",
+        "attendance.view", "attendance.create", "attendance.update",
+        "lessons.view", "lessons.create", "lessons.update",
+        "assignments.view", "assignments.create", "assignments.update",
+        "assessments.view", "assessments.create", "assessments.update",
+        "examinations.view", "examinations.schedule", "examinations.notify",
+        "examinations.coordinate", "examinations.moderate", "cbc.view",
+        "cbc.create", "cbc.update", "calendar.view", "calendar.manage",
+        "timetable.view", "timetable.generate", "timetable.update",
+        "timetable.publish", "reports.view", "reports.export",
+    },
+    RESPONSIBILITY_DEPUTY_HEAD_TEACHER: {
+        "school.view", "staff.view", "students.view", "classes.view",
+        "subjects.view", "teacher_assignments.view", "attendance.view",
+        "attendance.create", "attendance.update", "lessons.view",
+        "assignments.view", "assessments.view", "assessments.create",
+        "assessments.update", "examinations.view", "examinations.coordinate",
+        "cbc.view", "cbc.create", "cbc.update", "calendar.view",
+        "timetable.view", "reports.view",
+    },
+    RESPONSIBILITY_EXAM_COORDINATOR: set(ROLE_PERMISSIONS[ROLE_EXAM_COORDINATOR]),
+}
+
+
+def normalize_responsibilities(values: Iterable[str] | None) -> list[str]:
+    if values is None:
+        return []
+    if isinstance(values, (str, bytes)):
+        raise ValueError("Staff responsibilities must be a list of responsibility codes.")
+    try:
+        iterator = iter(values)
+    except TypeError as exc:
+        raise ValueError("Staff responsibilities must be a list of responsibility codes.") from exc
+
+    normalized = []
+    for value in iterator:
+        item = _text(value).lower()
+        if not item:
+            continue
+        if item not in RESPONSIBILITIES:
+            raise ValueError("Unknown Elimu staff responsibility.")
+        if item not in normalized:
+            normalized.append(item)
+    return sorted(normalized)
+
+
+def responsibility_permissions(values: Iterable[str] | None) -> set[str]:
+    permissions: set[str] = set()
+    for responsibility in normalize_responsibilities(values):
+        permissions.update(RESPONSIBILITY_PERMISSIONS[responsibility])
+    return permissions
+
+
 def effective_permissions(
     role: str,
     custom: Iterable[str] | None = None,
+    responsibilities: Iterable[str] | None = None,
+    is_teaching_staff: bool = False,
 ) -> set[str]:
     """
     Calculate the effective permissions for a membership.
@@ -583,9 +698,10 @@ def effective_permissions(
 
     normalized_role = _normalize_role(role)
 
-    defaults = role_permissions(
-        normalized_role
-    )
+    defaults = role_permissions(normalized_role)
+    defaults.update(responsibility_permissions(responsibilities))
+    if is_teaching_staff or normalized_role == ROLE_TEACHER:
+        defaults.update(role_permissions(ROLE_TEACHER))
 
     if custom is None:
         return defaults
@@ -627,10 +743,16 @@ def has_permission(
     if role not in ROLES:
         return False
 
-    permissions = effective_permissions(
-        role,
-        member.get("permissions"),
-    )
+    try:
+        permissions = effective_permissions(
+            role,
+            member.get("permissions"),
+            member.get("responsibilities"),
+            bool(member.get("is_teaching_staff", role == ROLE_TEACHER)),
+        )
+    except ValueError:
+        # Corrupt or unknown duty data must fail closed, never widen access.
+        return False
 
     return normalized_permission in permissions
 
@@ -1169,7 +1291,17 @@ def authorize(
         member.get("role")
     ).lower()
 
-    if role == ROLE_TEACHER:
+    has_schoolwide_academic_duty = bool(
+        set(member.get("responsibilities") or ())
+        & {
+            RESPONSIBILITY_REGISTRAR,
+            RESPONSIBILITY_DIRECTOR_OF_STUDIES,
+            RESPONSIBILITY_DEPUTY_PRINCIPAL,
+            RESPONSIBILITY_DEPUTY_HEAD_TEACHER,
+            RESPONSIBILITY_EXAM_COORDINATOR,
+        }
+    )
+    if role == ROLE_TEACHER and not has_schoolwide_academic_duty:
 
         # Explicit class scope.
         if class_id is not None:

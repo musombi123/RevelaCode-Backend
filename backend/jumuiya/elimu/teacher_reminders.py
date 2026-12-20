@@ -127,7 +127,7 @@ def run_teacher_reminders(now: datetime | None = None) -> dict:
         member = collection(MEMBERS).find_one({
             "school_id": school_id,
             "user_id": teacher_id,
-            "role": "teacher",
+            "$or": [{"role": "teacher"}, {"is_teaching_staff": True}],
             "status": "active",
         })
         if not member:

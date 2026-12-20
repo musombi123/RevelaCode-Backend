@@ -18,6 +18,7 @@ from backend.jumuiya.elimu.permissions import (
     ROLE_TEACHER,
     authorize,
     effective_permissions,
+    normalize_responsibilities,
     get_membership,
 )
 
@@ -443,6 +444,8 @@ def _invitation_snapshot(document: Mapping[str, Any] | None) -> dict:
         "email": data.get("email"),
         "display_name": identity.get("display_name") or identity.get("preferred_name") or "",
         "role": data.get("role"),
+        "responsibilities": data.get("responsibilities", []),
+        "is_teaching_staff": bool(data.get("is_teaching_staff", data.get("role") == ROLE_TEACHER)),
         "status": data.get("status"),
         "email_status": data.get("email_status", "pending"),
         "email_error": data.get("email_error"),
@@ -620,22 +623,10 @@ def _teacher_reference(
         )
 
 
-def _teacher_is_active(
-    staff: Mapping[str, Any],
-) -> bool:
+def _teacher_is_active(staff: Mapping[str, Any]) -> bool:
     return (
-        normalize_text(
-            staff.get(
-                "role"
-            )
-        ).lower()
-        == ROLE_TEACHER
-        and normalize_text(
-            staff.get(
-                "status"
-            )
-        ).lower()
-        == "active"
+        bool(staff.get("is_teaching_staff", staff.get("role") == ROLE_TEACHER))
+        and normalize_text(staff.get("status")).lower() == "active"
     )
 
 
@@ -1103,12 +1094,7 @@ def get_staff(
     # -----------------------------------------------------
 
     if (
-        normalize_text(
-            document.get(
-                "role"
-            )
-        ).lower()
-        == ROLE_TEACHER
+        _teacher_is_active(document)
     ):
         assignments = list(
             collection(
@@ -1241,9 +1227,9 @@ def invite_staff(
             role=role,
             invited_by=user_id,
             status="active",
-            permissions=payload.get(
-                "permissions"
-            ),
+            permissions=payload.get("permissions"),
+            responsibilities=payload.get("responsibilities"),
+            is_teaching_staff=payload.get("is_teaching_staff"),
             assigned_class_ids=payload.get(
                 "assigned_class_ids"
             ),
@@ -1347,9 +1333,9 @@ def invite_staff(
         email=email,
         role=role,
         invited_by=user_id,
-        permissions=payload.get(
-            "permissions"
-        ),
+        permissions=payload.get("permissions"),
+        responsibilities=payload.get("responsibilities"),
+        is_teaching_staff=payload.get("is_teaching_staff"),
         assigned_class_ids=payload.get(
             "assigned_class_ids"
         ),
@@ -1601,7 +1587,7 @@ def request_staff_change(user_id: Any, staff_user_id: Any, payload: dict) -> dic
 
         if "assigned_class_ids" in payload:
             class_ids = normalize_class_ids(payload.get("assigned_class_ids"))
-            if class_ids and normalize_text(target.get("role")).lower() != ROLE_TEACHER:
+            if class_ids and not _teacher_is_active(target):
                 raise APIError("Only a teacher can be assigned to classes.", 422, "teacher_class_scope_invalid")
             for class_id in class_ids:
                 _require_school_class(school_id, class_id)
@@ -1779,7 +1765,7 @@ def update_staff(
     )
 
     requester_role = normalize_text(member.get("role")).lower()
-    approval_fields = {"employment", "assigned_class_ids", "role", "status"}
+    approval_fields = {"employment", "assigned_class_ids", "role", "status", "responsibilities", "is_teaching_staff"}
     if requester_role == ROLE_PRINCIPAL and approval_fields.intersection(updates):
         raise APIError(
             "Staff department, store, class assignment, role, and status changes must be submitted as a request and approved by the School Owner/Director.",
@@ -1808,24 +1794,32 @@ def update_staff(
             "owner_role_protected",
         )
 
+    teaching_for_permissions = bool(updates.get(
+        "is_teaching_staff",
+        document.get("is_teaching_staff", current_role == ROLE_TEACHER),
+    )) or new_role == ROLE_TEACHER
+
     # -----------------------------------------------------
-    # Permissions
+    # Responsibilities and effective permissions
     # -----------------------------------------------------
 
+    if "responsibilities" in updates:
+        try:
+            updates["responsibilities"] = normalize_responsibilities(updates["responsibilities"])
+        except ValueError as exc:
+            raise APIError(str(exc), 422, "invalid_staff_responsibility")
+
+    effective_responsibilities = updates.get(
+        "responsibilities",
+        document.get("responsibilities", []),
+    )
     if "permissions" in updates:
-
-        requested_permissions = updates.get(
-            "permissions"
-        )
-
-        updates[
-            "permissions"
-        ] = sorted(
-            effective_permissions(
-                new_role,
-                requested_permissions,
-            )
-        )
+        updates["permissions"] = sorted(effective_permissions(
+            new_role,
+            updates.get("permissions"),
+            effective_responsibilities,
+            teaching_for_permissions,
+        ))
 
     # -----------------------------------------------------
     # Profile updates
@@ -1852,11 +1846,11 @@ def update_staff(
             )
         )
 
-        if (
-            class_ids
-            and new_role
-            != ROLE_TEACHER
-        ):
+        teaching_enabled = bool(updates.get(
+            "is_teaching_staff",
+            document.get("is_teaching_staff", current_role == ROLE_TEACHER),
+        )) or new_role == ROLE_TEACHER
+        if class_ids and not teaching_enabled:
             raise APIError(
                 "Only teachers may have assigned classes.",
                 422,
@@ -1896,18 +1890,28 @@ def update_staff(
     # Role transition away from Teacher
     # -----------------------------------------------------
 
-    role_changed = (
-        new_role
-        != current_role
-    )
+    role_changed = new_role != current_role
+    teaching_enabled = bool(updates.get(
+        "is_teaching_staff",
+        document.get("is_teaching_staff", current_role == ROLE_TEACHER),
+    )) or new_role == ROLE_TEACHER
 
-    if (
-        role_changed
-        and current_role
-        == ROLE_TEACHER
-        and new_role
-        != ROLE_TEACHER
-    ):
+    if "is_teaching_staff" in updates and not updates["is_teaching_staff"]:
+        active_assignments = collection(ASSIGNMENTS).count_documents({
+            "school_id": school_id,
+            "teacher_user_id": target_user_id,
+            "status": "active",
+        })
+        if active_assignments:
+            raise APIError(
+                "Deactivate active teaching assignments before removing teaching eligibility.",
+                409,
+                "active_teacher_assignments_exist",
+            )
+
+    updates["is_teaching_staff"] = teaching_enabled
+
+    if role_changed and not teaching_enabled:
 
         updates[
             "assigned_class_ids"
@@ -2093,8 +2097,7 @@ def update_staff(
     # Rebuild teacher scope from assignments after any
     # teacher membership mutation.
     if (
-        new_role
-        == ROLE_TEACHER
+        teaching_enabled
         and new_status
         == "active"
     ):
@@ -2116,6 +2119,27 @@ def update_staff(
             }
         )
     )
+
+    if (
+        "responsibilities" in updates
+        or "is_teaching_staff" in payload
+        or "role" in payload
+    ):
+        log_action(
+            requester_user_id,
+            "elimu.staff.appointment_updated",
+            "elimu_staff_membership",
+            target_user_id,
+            {
+                "school_id": school_id,
+                "previous_role": current_role,
+                "current_role": new_role,
+                "previous_responsibilities": document.get("responsibilities", []),
+                "current_responsibilities": (updated or {}).get("responsibilities", []),
+                "previous_is_teaching_staff": bool(document.get("is_teaching_staff", current_role == ROLE_TEACHER)),
+                "current_is_teaching_staff": bool((updated or {}).get("is_teaching_staff", new_role == ROLE_TEACHER)),
+            },
+        )
 
     return _ser(
         updated
@@ -2401,9 +2425,9 @@ def accept_invitation(
             "invited_by"
         ),
         status="active",
-        permissions=invitation.get(
-            "permissions"
-        ),
+        permissions=invitation.get("permissions"),
+        responsibilities=invitation.get("responsibilities", []),
+        is_teaching_staff=invitation.get("is_teaching_staff"),
         assigned_class_ids=assigned_class_ids,
         identity=profile.get(
             "identity"
@@ -2567,11 +2591,11 @@ def assign_teacher(
         allow_owner_fallback=False,
     )
 
-    if not teacher_membership:
+    if not teacher_membership or not _teacher_is_active(teacher_membership):
         raise APIError(
-            "Teacher is not a member of this school.",
+            "An active teaching-enabled staff membership is required.",
             422,
-            "teacher_not_member",
+            "teacher_required",
         )
 
     teacher = (
@@ -2581,7 +2605,7 @@ def assign_teacher(
             {
                 "school_id": school_id,
                 "user_id": teacher_user_id,
-                "role": ROLE_TEACHER,
+                "$or": [{"role": ROLE_TEACHER}, {"is_teaching_staff": True}],
                 "status": "active",
             }
         )
@@ -2960,7 +2984,11 @@ def list_assignments(
     # Teacher scope
     # -----------------------------------------------------
 
-    if requester_role == ROLE_TEACHER:
+    has_schoolwide_academic_duty = bool(
+        set(member.get("responsibilities") or ())
+        & {"registrar", "director_of_studies", "deputy_principal", "deputy_head_teacher", "exam_coordinator"}
+    )
+    if requester_role == ROLE_TEACHER and not has_schoolwide_academic_duty:
 
         if (
             target_teacher_id
@@ -3070,7 +3098,7 @@ def list_teachers(
         .find(
             {
                 "school_id": school_id,
-                "role": ROLE_TEACHER,
+                "$or": [{"role": ROLE_TEACHER}, {"is_teaching_staff": True}],
                 "status": "active",
             }
         )
@@ -3178,7 +3206,7 @@ def rebuild_teacher_scopes(
         ).find(
             {
                 "school_id": school_id,
-                "role": ROLE_TEACHER,
+                "$or": [{"role": ROLE_TEACHER}, {"is_teaching_staff": True}],
             },
             {
                 "_id": 1,

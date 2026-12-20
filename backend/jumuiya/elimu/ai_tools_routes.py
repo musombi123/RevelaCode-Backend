@@ -39,6 +39,10 @@ def _student_query(member: dict, *, search: str = "", class_id: str = "") -> dic
 
     query: dict = {"school_id": school_id}
     role = str(member.get("role") or "").strip().lower()
+    responsibilities = set(member.get("responsibilities") or [])
+    schoolwide_academic_duty = bool(responsibilities & {
+        "registrar", "director_of_studies", "deputy_principal", "deputy_head_teacher", "exam_coordinator"
+    })
     assigned = [
         str(value).strip()
         for value in member.get("assigned_class_ids", [])
@@ -47,7 +51,7 @@ def _student_query(member: dict, *, search: str = "", class_id: str = "") -> dic
 
     if class_id:
         query["class_id"] = class_id
-    elif role == "teacher":
+    elif role == "teacher" and not schoolwide_academic_duty:
         # An empty assignment list must never widen teacher access.
         query["class_id"] = {"$in": assigned} if assigned else {"$in": ["__no_assigned_classes__"]}
 

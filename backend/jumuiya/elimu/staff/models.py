@@ -19,6 +19,7 @@ from backend.jumuiya.elimu.permissions import (
     ROLE_STOREKEEPER,
     ROLE_LIBRARIAN,
     ROLE_EXAM_COORDINATOR,
+    normalize_responsibilities,
 )
 
 
@@ -1184,10 +1185,9 @@ def teacher_reference(
             "for a teacher reference."
         )
 
-    if role and role != ROLE_TEACHER:
+    if role and role != ROLE_TEACHER and not bool(staff.get("is_teaching_staff")):
         raise ValueError(
-            "Teacher reference requires "
-            "a teacher staff member."
+            "Teacher reference requires an active teaching appointment."
         )
 
     employment = staff.get(
@@ -1287,10 +1287,8 @@ def staff_snapshot(
         else {}
     )
 
-    if role == ROLE_TEACHER:
-        reference = teacher_reference(
-            staff
-        )
+    if role == ROLE_TEACHER or bool(staff.get("is_teaching_staff")):
+        reference = teacher_reference(staff)
 
     else:
         reference = {
@@ -1340,9 +1338,9 @@ def staff_snapshot(
         "school_id": reference[
             "school_id"
         ],
-        "role": reference[
-            "role"
-        ],
+        "role": reference["role"],
+        "responsibilities": normalize_responsibilities(staff.get("responsibilities", [])),
+        "is_teaching_staff": bool(staff.get("is_teaching_staff", role == ROLE_TEACHER)),
         "status": normalize_text(
             staff.get("status")
         ).lower(),
@@ -1412,10 +1410,7 @@ def is_active_teacher(
         is_active_staff(
             staff
         )
-        and normalize_text(
-            staff.get("role")
-        ).lower()
-        == ROLE_TEACHER
+        and bool(staff.get("is_teaching_staff", normalize_text(staff.get("role")).lower() == ROLE_TEACHER))
     )
 
 
@@ -1583,6 +1578,8 @@ def membership_doc(
     invited_by: Any = None,
     status: str = STATUS_ACTIVE,
     permissions: Iterable[str] | None = None,
+    responsibilities: Iterable[str] | None = None,
+    is_teaching_staff: bool | None = None,
     assigned_class_ids: Iterable[Any] | None = None,
     accepted_at: datetime | None = None,
     activated_at: datetime | None = None,
@@ -1638,9 +1635,8 @@ def membership_doc(
 
     now = now_utc()
 
-    normalized_classes = normalize_class_ids(
-        assigned_class_ids
-    )
+    normalized_classes = normalize_class_ids(assigned_class_ids)
+    normalized_responsibilities = normalize_responsibilities(responsibilities)
 
     profile = staff_profile_doc(
         identity=identity,
@@ -1660,11 +1656,17 @@ def membership_doc(
         assigned_class_ids=normalized_classes,
     )
 
-    display_name = profile[
-        "identity"
-    ][
-        "display_name"
-    ]
+    display_name = profile["identity"]["display_name"]
+    teaching_enabled = (
+        normalized_role == ROLE_TEACHER
+        or (
+            bool(normalized_classes)
+            or bool(profile["teaching"].get("subjects"))
+            or bool(profile["teaching"].get("learning_area_ids"))
+            if is_teaching_staff is None
+            else bool(is_teaching_staff)
+        )
+    )
 
     document = {
         "model_version": STAFF_MODEL_VERSION,
@@ -1677,9 +1679,9 @@ def membership_doc(
         # Authorization.
         "role": normalized_role,
         "status": normalized_status,
-        "permissions": normalize_permissions(
-            permissions
-        ),
+        "permissions": normalize_permissions(permissions),
+        "responsibilities": normalized_responsibilities,
+        "is_teaching_staff": teaching_enabled,
 
         # Server-side teacher class scope.
         "assigned_class_ids": normalized_classes,
@@ -1723,8 +1725,7 @@ def membership_doc(
         ],
         "teacher_name": (
             display_name
-            if normalized_role
-            == ROLE_TEACHER
+            if teaching_enabled
             else None
         ),
 
@@ -1768,6 +1769,8 @@ def membership_doc(
         "role",
         "status",
         "permissions",
+        "responsibilities",
+        "is_teaching_staff",
         "assigned_class_ids",
         "invited_by",
         "identity",
@@ -1809,6 +1812,8 @@ def invitation_doc(
     role: str,
     invited_by: Any,
     permissions: Iterable[str] | None = None,
+    responsibilities: Iterable[str] | None = None,
+    is_teaching_staff: bool | None = None,
     assigned_class_ids: Iterable[Any] | None = None,
     metadata: Mapping[str, Any] | None = None,
     expires_in_days: int = DEFAULT_INVITATION_EXPIRY_DAYS,
@@ -1856,9 +1861,8 @@ def invitation_doc(
         role
     )
 
-    normalized_classes = normalize_class_ids(
-        assigned_class_ids
-    )
+    normalized_classes = normalize_class_ids(assigned_class_ids)
+    normalized_responsibilities = normalize_responsibilities(responsibilities)
 
     raw_token = invitation_token()
 
@@ -1887,8 +1891,12 @@ def invitation_doc(
             raw_token
         ),
 
-        "permissions": normalize_permissions(
-            permissions
+        "permissions": normalize_permissions(permissions),
+        "responsibilities": normalized_responsibilities,
+        "is_teaching_staff": (
+            normalized_role == ROLE_TEACHER
+            or bool(normalized_classes)
+            if is_teaching_staff is None else normalized_role == ROLE_TEACHER or bool(is_teaching_staff)
         ),
 
         "assigned_class_ids": normalized_classes,
