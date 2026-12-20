@@ -1185,10 +1185,9 @@ def teacher_reference(
             "for a teacher reference."
         )
 
-    if role and role != ROLE_TEACHER:
+    if role and role != ROLE_TEACHER and not bool(staff.get("is_teaching_staff")):
         raise ValueError(
-            "Teacher reference requires "
-            "a teacher staff member."
+            "Teacher reference requires an active teaching appointment."
         )
 
     employment = staff.get(
@@ -1288,10 +1287,8 @@ def staff_snapshot(
         else {}
     )
 
-    if role == ROLE_TEACHER:
-        reference = teacher_reference(
-            staff
-        )
+    if role == ROLE_TEACHER or bool(staff.get("is_teaching_staff")):
+        reference = teacher_reference(staff)
 
     else:
         reference = {
@@ -1341,9 +1338,9 @@ def staff_snapshot(
         "school_id": reference[
             "school_id"
         ],
-        "role": reference[
-            "role"
-        ],
+        "role": reference["role"],
+        "responsibilities": normalize_responsibilities(staff.get("responsibilities", [])),
+        "is_teaching_staff": bool(staff.get("is_teaching_staff", role == ROLE_TEACHER)),
         "status": normalize_text(
             staff.get("status")
         ).lower(),
@@ -1413,10 +1410,7 @@ def is_active_teacher(
         is_active_staff(
             staff
         )
-        and normalize_text(
-            staff.get("role")
-        ).lower()
-        == ROLE_TEACHER
+        and bool(staff.get("is_teaching_staff", normalize_text(staff.get("role")).lower() == ROLE_TEACHER))
     )
 
 
