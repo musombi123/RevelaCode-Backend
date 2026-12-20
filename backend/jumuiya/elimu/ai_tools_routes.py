@@ -82,10 +82,22 @@ def _student_summary(document: dict) -> dict:
 def ai_search_students():
     """Search/list student summaries within the caller's authorized school."""
     uid = str(current_user_id())
+    # A user with memberships in multiple schools must select the active school.
+    # The supplied ID is only a selector: authorize() verifies membership in it.
+    school_id = str(request.args.get("school_id") or "").strip()
+    if not school_id:
+        from backend.jumuiya.core.errors import APIError
+        raise APIError(
+            "Select an active school before asking RevelaAI to read student records.",
+            409,
+            "active_school_required",
+        )
+
     requested_class = str(request.args.get("class_id") or "").strip()
     member = authorize(
         uid,
         "students.view",
+        school_id,
         class_id=requested_class or None,
     )
 
