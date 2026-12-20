@@ -58,3 +58,16 @@ def test_student_summary_excludes_guardian_and_date_of_birth_fields():
     assert "guardian_email" not in summary
     assert "date_of_birth" not in summary
     assert "address" not in summary
+
+def test_ai_student_read_requires_explicit_active_school():
+    import pytest
+    from flask import Flask, g
+    from backend.jumuiya.core.errors import APIError
+    from backend.jumuiya.elimu.ai_tools_routes import ai_search_students
+
+    app = Flask(__name__)
+    with app.test_request_context("/tools/students"):
+        g.jumuiya_user = {"id": "user-1"}
+        with pytest.raises(APIError) as exc:
+            ai_search_students()
+    assert exc.value.code == "active_school_required"
