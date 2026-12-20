@@ -1794,6 +1794,11 @@ def update_staff(
             "owner_role_protected",
         )
 
+    teaching_for_permissions = bool(updates.get(
+        "is_teaching_staff",
+        document.get("is_teaching_staff", current_role == ROLE_TEACHER),
+    )) or new_role == ROLE_TEACHER
+
     # -----------------------------------------------------
     # Responsibilities and effective permissions
     # -----------------------------------------------------
@@ -1813,6 +1818,7 @@ def update_staff(
             new_role,
             updates.get("permissions"),
             effective_responsibilities,
+            teaching_for_permissions,
         ))
 
     # -----------------------------------------------------
