@@ -1,0 +1,97 @@
+from backend.jumuiya.elimu.permissions import (
+    RESPONSIBILITY_DEPUTY_PRINCIPAL,
+    RESPONSIBILITY_DIRECTOR_OF_STUDIES,
+    RESPONSIBILITY_REGISTRAR,
+    effective_permissions,
+    has_permission,
+    normalize_responsibilities,
+)
+from backend.jumuiya.elimu.staff.models import membership_doc
+from backend.jumuiya.elimu.staff.schemas import invite_payload
+
+
+def test_teacher_can_hold_registrar_duty_without_becoming_a_registrar_membership():
+    member = {
+        "role": "teacher",
+        "status": "active",
+        "responsibilities": [RESPONSIBILITY_REGISTRAR],
+        "permissions": [],
+    }
+
+    assert has_permission(member, "assessments.create")
+    assert has_permission(member, "students.create")
+    assert has_permission(member, "examinations.authorize")
+    assert has_permission(member, "examinations.print")
+    assert not has_permission(member, "fees.view")
+    assert not has_permission(member, "staff.invite")
+
+
+def test_director_of_studies_has_academic_supervision_but_not_finance_or_final_exam_authority():
+    permissions = effective_permissions(
+        "teacher",
+        responsibilities=[RESPONSIBILITY_DIRECTOR_OF_STUDIES],
+    )
+
+    assert "teacher_assignments.manage" in permissions
+    assert "cbc.update" in permissions
+    assert "examinations.moderate" in permissions
+    assert "fees.view" not in permissions
+    assert "examinations.authorize" not in permissions
+    assert "examinations.print" not in permissions
+
+
+def test_deputy_principal_responsibility_is_not_principal_or_owner_access():
+    permissions = effective_permissions(
+        "teacher",
+        responsibilities=[RESPONSIBILITY_DEPUTY_PRINCIPAL],
+    )
+
+    assert "students.update" in permissions
+    assert "examinations.coordinate" in permissions
+    assert "school.settings" not in permissions
+    assert "staff.invite" not in permissions
+    assert "fees.view" not in permissions
+    assert "reports.print" not in permissions
+
+
+def test_responsibility_normalization_deduplicates_and_rejects_unknown_values():
+    assert normalize_responsibilities([
+        RESPONSIBILITY_REGISTRAR,
+        RESPONSIBILITY_REGISTRAR,
+    ]) == [RESPONSIBILITY_REGISTRAR]
+
+    try:
+        normalize_responsibilities(["superuser"])
+    except ValueError as exc:
+        assert "Unknown Elimu staff responsibility" in str(exc)
+    else:
+        raise AssertionError("Unknown responsibility must be rejected.")
+
+
+def test_invitation_supports_teaching_and_administrative_duty_on_one_membership():
+    payload = invite_payload({
+        "email": "teacher@example.org",
+        "role": "teacher",
+        "responsibilities": [RESPONSIBILITY_REGISTRAR],
+        "teaching": {"subjects": ["Mathematics"]},
+    })
+
+    assert payload["role"] == "teacher"
+    assert payload["responsibilities"] == [RESPONSIBILITY_REGISTRAR]
+    assert payload["is_teaching_staff"] is True
+
+
+def test_membership_document_persists_independent_responsibilities_and_teaching_status():
+    member = membership_doc(
+        school_id="school-1",
+        user_id="staff-1",
+        role="registrar",
+        responsibilities=[RESPONSIBILITY_DIRECTOR_OF_STUDIES],
+        is_teaching_staff=True,
+        teaching={"subjects": ["English"]},
+    )
+
+    assert member["role"] == "registrar"
+    assert member["responsibilities"] == [RESPONSIBILITY_DIRECTOR_OF_STUDIES]
+    assert member["is_teaching_staff"] is True
+    assert member["teacher_name"]
