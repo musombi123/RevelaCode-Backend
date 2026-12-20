@@ -1094,12 +1094,7 @@ def get_staff(
     # -----------------------------------------------------
 
     if (
-        normalize_text(
-            document.get(
-                "role"
-            )
-        ).lower()
-        == ROLE_TEACHER
+        _teacher_is_active(document)
     ):
         assignments = list(
             collection(
@@ -2962,7 +2957,11 @@ def list_assignments(
     # Teacher scope
     # -----------------------------------------------------
 
-    if requester_role == ROLE_TEACHER:
+    has_schoolwide_academic_duty = bool(
+        set(member.get("responsibilities") or ())
+        & {"registrar", "director_of_studies", "deputy_principal", "deputy_head_teacher"}
+    )
+    if requester_role == ROLE_TEACHER and not has_schoolwide_academic_duty:
 
         if (
             target_teacher_id
