@@ -1729,8 +1729,7 @@ def membership_doc(
         ],
         "teacher_name": (
             display_name
-            if normalized_role
-            == ROLE_TEACHER
+            if teaching_enabled
             else None
         ),
 
