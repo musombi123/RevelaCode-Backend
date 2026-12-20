@@ -26,6 +26,20 @@ def test_teacher_can_hold_registrar_duty_without_becoming_a_registrar_membership
     assert not has_permission(member, "staff.invite")
 
 
+def test_registrar_with_teaching_appointment_gets_both_bounded_permission_sets():
+    permissions = effective_permissions(
+        "registrar",
+        responsibilities=[],
+        is_teaching_staff=True,
+    )
+
+    assert "students.create" in permissions
+    assert "assessments.create" in permissions
+    assert "examinations.authorize" in permissions
+    assert "examinations.print" in permissions
+    assert "fees.view" not in permissions
+
+
 def test_director_of_studies_has_academic_supervision_but_not_finance_or_final_exam_authority():
     permissions = effective_permissions(
         "teacher",
