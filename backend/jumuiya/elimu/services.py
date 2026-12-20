@@ -1761,6 +1761,184 @@ def assessment_performance_trends(user_id, *, class_name=None, subject=None, aca
     }
 
 
+def assessment_learner_insights(
+    user_id,
+    *,
+    class_name=None,
+    subject=None,
+    academic_year=None,
+    page=1,
+    page_size=50,
+    reference_threshold=50,
+):
+    """Summarize individual learner performance from valid, school-scoped marks."""
+    school = _school_document(user_id)
+    school_id = str(school["_id"])
+    query = {"school_id": school_id}
+    for key, value in (("class_name", class_name), ("subject", subject), ("academic_year", academic_year)):
+        if value:
+            query[key] = str(value).strip()
+
+    page = max(1, int(page or 1))
+    page_size = min(200, max(1, int(page_size or 50)))
+    threshold = min(100.0, max(0.0, float(reference_threshold)))
+    percentage = {
+        "$ifNull": [
+            {"$convert": {"input": "$percentage", "to": "double", "onError": None, "onNull": None}},
+            {"$cond": [
+                {"$and": [
+                    {"$ne": ["$score", None]},
+                    {"$gt": [
+                        {"$convert": {"input": "$max_score", "to": "double", "onError": 0, "onNull": 0}},
+                        0,
+                    ]},
+                ]},
+                {"$multiply": [
+                    {"$divide": [
+                        {"$convert": {"input": "$score", "to": "double", "onError": 0, "onNull": 0}},
+                        {"$convert": {"input": "$max_score", "to": "double", "onError": 0, "onNull": 0}},
+                    ]},
+                    100,
+                ]},
+                None,
+            ]},
+        ]
+    }
+    pipeline = [
+        {"$match": query},
+        {"$addFields": {
+            "_analysis_percentage": percentage,
+            "_period_year": {"$ifNull": ["$academic_year", "Year not recorded"]},
+            "_period_term": {"$ifNull": ["$term", "Term not recorded"]},
+            "_learner_key": {"$ifNull": [
+                "$student_id",
+                {"$ifNull": ["$admission_number", {"$ifNull": ["$student_name", "$_id"]}]},
+            ]},
+        }},
+        {"$match": {"_analysis_percentage": {"$gte": 0, "$lte": 100}}},
+        {"$group": {
+            "_id": {
+                "learner": "$_learner_key",
+                "year": "$_period_year",
+                "term": "$_period_term",
+                "subject": {"$ifNull": ["$subject", "Subject not recorded"]},
+            },
+            "mean": {"$avg": "$_analysis_percentage"},
+            "records": {"$sum": 1},
+            "student_name": {"$first": "$student_name"},
+            "admission_number": {"$first": "$admission_number"},
+            "class_name": {"$first": "$class_name"},
+        }},
+        {"$sort": {"_id.year": 1, "_id.term": 1, "_id.subject": 1}},
+    ]
+    grouped = list(collection(ASSESSMENTS).aggregate(pipeline))
+
+    learners = {}
+    for row in grouped:
+        key = row.get("_id") or {}
+        learner_key = str(key.get("learner"))
+        learner = learners.setdefault(learner_key, {
+            "student_id": learner_key if row.get("student_name") or row.get("admission_number") else None,
+            "student_name": row.get("student_name") or "Name not recorded",
+            "admission_number": row.get("admission_number") or "",
+            "class_name": row.get("class_name") or "Class not recorded",
+            "period_subjects": {},
+            "subjects": {},
+            "assessment_records": 0,
+        })
+        period_key = (str(key.get("year")), str(key.get("term")))
+        period = learner["period_subjects"].setdefault(period_key, {})
+        subject_name = str(key.get("subject") or "Subject not recorded")
+        mean = float(row.get("mean") or 0)
+        period[subject_name] = mean
+        subject_periods = learner["subjects"].setdefault(subject_name, [])
+        subject_periods.append({
+            "academic_year": period_key[0],
+            "term": period_key[1],
+            "mean": round(mean, 2),
+        })
+        learner["assessment_records"] += int(row.get("records", 0))
+
+    results = []
+    for learner in learners.values():
+        period_rows = []
+        for (year, term), subject_means in sorted(learner["period_subjects"].items()):
+            values = list(subject_means.values())
+            period_rows.append({
+                "academic_year": year,
+                "term": term,
+                "label": year + " · " + term,
+                "mean": round(sum(values) / len(values), 2) if values else None,
+                "subjects_recorded": len(values),
+            })
+        latest = period_rows[-1] if period_rows else None
+        previous = period_rows[-2] if len(period_rows) > 1 else None
+        change = round(latest["mean"] - previous["mean"], 2) if latest and previous else None
+        subject_summary = []
+        for subject_name, rows in sorted(learner["subjects"].items()):
+            subject_latest = rows[-1]
+            subject_previous = rows[-2] if len(rows) > 1 else None
+            subject_change = round(subject_latest["mean"] - subject_previous["mean"], 2) if subject_previous else None
+            subject_summary.append({
+                "subject": subject_name,
+                "latest_mean": subject_latest["mean"],
+                "change_percentage_points": subject_change,
+                "periods_recorded": len(rows),
+                "below_reference": subject_latest["mean"] < threshold,
+                "declining": subject_change is not None and subject_change < 0,
+            })
+        below_reference = bool(latest and latest["mean"] < threshold)
+        declining = change is not None and change < 0
+        status = "insufficient_history" if not previous else (
+            "needs_review" if below_reference or declining else (
+                "improving" if change > 0 else "stable"
+            )
+        )
+        results.append({
+            "student_id": learner["student_id"],
+            "student_name": learner["student_name"],
+            "admission_number": learner["admission_number"],
+            "class_name": learner["class_name"],
+            "latest_mean": latest["mean"] if latest else None,
+            "previous_mean": previous["mean"] if previous else None,
+            "change_percentage_points": change,
+            "periods_recorded": len(period_rows),
+            "assessment_records": learner["assessment_records"],
+            "status": status,
+            "below_reference": below_reference,
+            "declining": declining,
+            "periods": period_rows,
+            "subjects": subject_summary,
+        })
+
+    results.sort(key=lambda item: (
+        item["status"] != "needs_review",
+        item["latest_mean"] if item["latest_mean"] is not None else 101,
+        item["student_name"].casefold(),
+    ))
+    total = len(results)
+    start = (page - 1) * page_size
+    return {
+        "learners": results[start:start + page_size],
+        "pagination": {
+            "page": page,
+            "page_size": page_size,
+            "total": total,
+            "pages": (total + page_size - 1) // page_size,
+        },
+        "summary": {
+            "learners_with_valid_marks": total,
+            "needs_review": sum(item["status"] == "needs_review" for item in results),
+            "declining": sum(item["declining"] for item in results),
+            "below_reference": sum(item["below_reference"] for item in results),
+            "insufficient_history": sum(item["status"] == "insufficient_history" for item in results),
+        },
+        "reference_threshold": threshold,
+        "methodology": "Valid marks are averaged per learner and subject within each recorded academic year/term. Learner means weight each recorded subject equally. A score below the configured reference threshold or any negative change from the immediately previous recorded period is flagged for teacher review; this is an operational signal, not a formal grade or diagnosis.",
+        "filters": {"class_name": class_name, "subject": subject, "academic_year": academic_year},
+    }
+
+
 # =========================================================
 # FEES
 # =========================================================
