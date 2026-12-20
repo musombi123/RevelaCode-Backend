@@ -11,6 +11,7 @@ the existing Sync engine; the import never hard-deletes existing records.
 
 import hashlib
 import io
+import logging
 import json
 import re
 import secrets
@@ -34,6 +35,8 @@ from ..staff.models import (
 from . import importer, services
 from .mapper import canonical_entity_type
 
+
+logger = logging.getLogger(__name__)
 
 IMPORTS = "jumuiya_elimu_sync_imports"
 IMPORT_BATCHES = "jumuiya_elimu_sync_import_batches"
@@ -530,14 +533,38 @@ def preview_upload(
         "expires_at": timestamp + IMPORT_TTL,
         "last_error": None,
     }
+    stage = "manifest_insert"
     try:
         collection(IMPORTS).insert_one(manifest)
         if batch_documents:
+            stage = "batch_insert"
             collection(IMPORT_BATCHES).insert_many(batch_documents, ordered=True)
     except Exception as exc:
-        collection(IMPORT_BATCHES).delete_many({"import_id": import_id, "school_id": school_id})
-        collection(IMPORTS).delete_one({"_id": import_id, "school_id": school_id})
-        raise APIError("Could not safely stage this import. No school records were changed. Retry after checking the database connection.", 503, "import_staging_failed") from exc
+        # Preserve the original storage exception in Render logs. Previously
+        # this broad catch hid whether the manifest or batch write failed,
+        # making a production 503 impossible to diagnose from the UI.
+        logger.exception(
+            "Elimu legacy import staging failed | stage=%s exception_type=%s batch_count=%s",
+            stage,
+            type(exc).__name__,
+            len(batch_documents),
+        )
+        # Best-effort rollback of temporary staging documents only. Cleanup
+        # failures must not replace the original failure or hide its traceback.
+        try:
+            collection(IMPORT_BATCHES).delete_many({"import_id": import_id, "school_id": school_id})
+            collection(IMPORTS).delete_one({"_id": import_id, "school_id": school_id})
+        except Exception:
+            logger.exception(
+                "Elimu legacy import staging cleanup failed | stage=%s exception_type=%s",
+                stage,
+                type(exc).__name__,
+            )
+        raise APIError(
+            "Elimu could not save the temporary import preview. No student or other school records were changed. The technical failure has been recorded for investigation; retry after the service issue is resolved.",
+            503,
+            "import_staging_failed",
+        ) from exc
     return _manifest_view(manifest)
 
 
