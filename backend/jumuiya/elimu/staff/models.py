@@ -1659,11 +1659,13 @@ def membership_doc(
     display_name = profile["identity"]["display_name"]
     teaching_enabled = (
         normalized_role == ROLE_TEACHER
-        or bool(normalized_classes)
-        or bool(profile["teaching"].get("subjects"))
-        or bool(profile["teaching"].get("learning_area_ids"))
-        if is_teaching_staff is None
-        else bool(is_teaching_staff)
+        or (
+            bool(normalized_classes)
+            or bool(profile["teaching"].get("subjects"))
+            or bool(profile["teaching"].get("learning_area_ids"))
+            if is_teaching_staff is None
+            else bool(is_teaching_staff)
+        )
     )
 
     document = {
@@ -1892,8 +1894,9 @@ def invitation_doc(
         "permissions": normalize_permissions(permissions),
         "responsibilities": normalized_responsibilities,
         "is_teaching_staff": (
-            normalized_role == ROLE_TEACHER or bool(normalized_classes)
-            if is_teaching_staff is None else bool(is_teaching_staff)
+            normalized_role == ROLE_TEACHER
+            or bool(normalized_classes)
+            if is_teaching_staff is None else normalized_role == ROLE_TEACHER or bool(is_teaching_staff)
         ),
 
         "assigned_class_ids": normalized_classes,
