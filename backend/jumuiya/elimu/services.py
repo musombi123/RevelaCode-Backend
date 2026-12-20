@@ -69,6 +69,114 @@ ATTENDANCE_STATUSES = {"present", "late", "absent", "excused"}
 
 
 
+INTERVENTIONS = "jumuiya_elimu_interventions"
+INTERVENTION_STATUSES = {"open", "in_progress", "completed", "cancelled"}
+
+
+def list_learner_interventions(user_id, *, student_id=None, status=None, limit=100):
+    school = _school_document(user_id)
+    query = {"school_id": str(school["_id"])}
+    if student_id:
+        try:
+            query["student_id"] = ObjectId(str(student_id))
+        except (InvalidId, TypeError):
+            raise APIError("A valid student ID is required.", 422, "invalid_student_id")
+    if status:
+        if status not in INTERVENTION_STATUSES:
+            raise APIError("Invalid intervention status.", 422, "invalid_status")
+        query["status"] = status
+    rows = list(collection(INTERVENTIONS).find(query).sort("created_at", -1).limit(min(200, max(1, int(limit)))))
+    return {"items": [_ser(row) for row in rows], "count": len(rows)}
+
+
+def create_learner_intervention(user_id, data):
+    school = _school_document(user_id)
+    school_id = str(school["_id"])
+    student_value = str(data.get("student_id") or "").strip()
+    try:
+        student_id = ObjectId(student_value)
+    except (InvalidId, TypeError):
+        raise APIError("Select a valid learner record.", 422, "invalid_student_id")
+    student = collection(STUDENTS).find_one({"_id": student_id, "school_id": school_id})
+    if not student:
+        raise APIError("The learner was not found in the active school.", 404, "student_not_found")
+
+    title = str(data.get("title") or "").strip()
+    objective = str(data.get("objective") or "").strip()
+    if not title or len(title) > 160:
+        raise APIError("Intervention title is required and must be 160 characters or fewer.", 422, "invalid_title")
+    if not objective or len(objective) > 2000:
+        raise APIError("A clear intervention objective is required (maximum 2,000 characters).", 422, "invalid_objective")
+    due_date = str(data.get("due_date") or "").strip()
+    if due_date:
+        try:
+            datetime.strptime(due_date, "%Y-%m-%d")
+        except ValueError:
+            raise APIError("Follow-up date must use YYYY-MM-DD.", 422, "invalid_due_date")
+
+    subject = str(data.get("subject") or "").strip()[:120]
+    intervention = {
+        "school_id": school_id,
+        "student_id": student_id,
+        "student_name": student.get("full_name") or student.get("student_name") or "",
+        "admission_number": student.get("admission_number") or "",
+        "class_name": student.get("class_name") or "",
+        "title": title,
+        "subject": subject,
+        "objective": objective,
+        "action_plan": str(data.get("action_plan") or "").strip()[:4000],
+        "baseline_mean": data.get("baseline_mean"),
+        "target_mean": data.get("target_mean"),
+        "due_date": due_date or None,
+        "status": "open",
+        "created_by": str(user_id),
+        "created_at": now_utc(),
+        "updated_at": now_utc(),
+        "follow_up_notes": [],
+    }
+    result = collection(INTERVENTIONS).insert_one(intervention)
+    intervention["_id"] = result.inserted_id
+    log_action(user_id, "elimu.learner_intervention.created", {
+        "school_id": school_id, "intervention_id": str(result.inserted_id),
+        "student_id": student_value, "status": "open",
+    })
+    return _ser(intervention)
+
+
+def update_learner_intervention(user_id, intervention_id, data):
+    school = _school_document(user_id)
+    try:
+        object_id = ObjectId(str(intervention_id))
+    except (InvalidId, TypeError):
+        raise APIError("A valid intervention ID is required.", 422, "invalid_intervention_id")
+    current = collection(INTERVENTIONS).find_one({"_id": object_id, "school_id": str(school["_id"])})
+    if not current:
+        raise APIError("Intervention not found in the active school.", 404, "intervention_not_found")
+
+    updates = {}
+    if "status" in data:
+        status = str(data.get("status") or "").strip()
+        if status not in INTERVENTION_STATUSES:
+            raise APIError("Invalid intervention status.", 422, "invalid_status")
+        updates["status"] = status
+    if "follow_up_note" in data:
+        note = str(data.get("follow_up_note") or "").strip()
+        if not note or len(note) > 2000:
+            raise APIError("Follow-up note is required and must be 2,000 characters or fewer.", 422, "invalid_follow_up_note")
+        updates["follow_up_notes"] = list(current.get("follow_up_notes") or []) + [{
+            "note": note, "recorded_by": str(user_id), "recorded_at": now_utc(),
+        }]
+    if not updates:
+        raise APIError("Provide a status change or follow-up note.", 422, "empty_update")
+    updates["updated_at"] = now_utc()
+    collection(INTERVENTIONS).update_one({"_id": object_id, "school_id": str(school["_id"])}, {"$set": updates})
+    log_action(user_id, "elimu.learner_intervention.updated", {
+        "school_id": str(school["_id"]), "intervention_id": str(object_id),
+        "changed_fields": sorted(key for key in updates if key != "updated_at"),
+    })
+    return _ser(collection(INTERVENTIONS).find_one({"_id": object_id, "school_id": str(school["_id"])}))
+
+
 # =========================================================
 # TIME
 # =========================================================
