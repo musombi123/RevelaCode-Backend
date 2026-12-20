@@ -125,10 +125,10 @@ def current_user_ai_context():
     timetable: list[dict] = []
     if role == "teacher":
         authorize(uid, "teacher_assignments.view", school_id)
-        assignment_result = staff_services.list_assignments(uid, uid)
+        assignment_result = staff_services.list_assignments(uid, uid, school_id=school_id)
         timetable_result = {"entries": []}
         try:
-            timetable_result = timetable_services.view_for_teacher(uid)
+            timetable_result = timetable_services.view_for_teacher(uid, school_id=school_id)
         except APIError as exc:
             if exc.code != "permission_denied":
                 raise
