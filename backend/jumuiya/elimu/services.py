@@ -1812,7 +1812,7 @@ def assessment_learner_insights(
             "_period_term": {"$ifNull": ["$term", "Term not recorded"]},
             "_learner_key": {"$ifNull": [
                 "$student_id",
-                {"$ifNull": ["$admission_number", {"$ifNull": ["$student_name", "$_id"]}]},
+                {"$ifNull": ["$admission_number", "$_id"]},
             ]},
         }},
         {"$match": {"_analysis_percentage": {"$gte": 0, "$lte": 100}}},
