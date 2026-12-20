@@ -5,9 +5,14 @@ from backend.jumuiya.elimu.permissions import (
     effective_permissions,
     has_permission,
     normalize_responsibilities,
+    role_label,
 )
 from backend.jumuiya.elimu.staff.models import membership_doc
 from backend.jumuiya.elimu.staff.schemas import invite_payload
+
+
+def test_registrar_role_label_recognizes_director_of_studies_as_common_title():
+    assert role_label("registrar") == "Registrar / Director of Studies"
 
 
 def test_teacher_can_hold_registrar_duty_without_becoming_a_registrar_membership():
