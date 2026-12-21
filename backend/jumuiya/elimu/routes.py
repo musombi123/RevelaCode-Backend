@@ -243,6 +243,26 @@ def create_demo_school():
 # =========================================================
 
 
+# =========================================================
+# SCHOOL ESTABLISHMENT / ACADEMIC STRUCTURE
+# =========================================================
+
+@elimu_bp.get("/setup")
+@require_school_account
+def get_school_setup():
+    return ok(services.school_setup_status(current_user_id()))
+
+
+@elimu_bp.put("/setup/academic-structure")
+@require_school_account
+def save_school_academic_structure():
+    payload = validate(schemas.academic_setup_payload, body())
+    return ok(
+        services.save_school_academic_setup(current_user_id(), payload),
+        "School academic structure saved.",
+    )
+
+
 @elimu_bp.get("/profile")
 @require_school_account
 def get_profile():
