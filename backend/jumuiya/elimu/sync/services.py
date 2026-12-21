@@ -36,6 +36,7 @@ from pymongo import ReturnDocument
 from backend.jumuiya.core.database import collection
 from backend.jumuiya.core.errors import APIError
 from backend.jumuiya.elimu.permissions import authorize
+from backend.jumuiya import services as elimu_services
 
 from .engine import (
     reconcile,
@@ -1519,6 +1520,11 @@ def ingest(
         entity_type_raw,
         policy,
     )
+
+    # Sync is another write path into authoritative Elimu collections. Apply
+    # the same establishment prerequisite as web learner/assessment writes so
+    # offline devices cannot bypass the school's configured structure.
+    elimu_services.require_school_academic_setup(user_id)
 
     connection_id = (
         connection.get(
