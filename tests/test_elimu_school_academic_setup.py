@@ -121,3 +121,27 @@ def test_academic_setup_payload_rejects_unknown_school_section():
         assert "school sections" in str(exc).lower()
     else:
         raise AssertionError("Expected an invalid school section to be rejected")
+
+def test_exact_class_match_requires_unambiguous_class_and_stream():
+    from backend.jumuiya.elimu.services import _exact_class_match_for_student
+
+    classes = [
+        {"_id": "class-a", "name": "Grade 4", "stream": "East"},
+        {"_id": "class-b", "name": "Grade 4", "stream": "West"},
+    ]
+
+    assert _exact_class_match_for_student(
+        {"class_name": "Grade 4", "stream": "East"}, classes
+    )["_id"] == "class-a"
+    assert _exact_class_match_for_student(
+        {"class_name": "Grade 4", "stream": ""}, classes
+    ) is None
+
+
+def test_exact_class_match_does_not_guess_missing_class_name():
+    from backend.jumuiya.elimu.services import _exact_class_match_for_student
+
+    assert _exact_class_match_for_student(
+        {"class_name": "", "stream": "East"},
+        [{"_id": "class-a", "name": "Grade 4", "stream": "East"}],
+    ) is None
