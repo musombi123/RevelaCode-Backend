@@ -4736,41 +4736,30 @@ def dashboard(
 # SCHOOL ESTABLISHMENT / ACADEMIC STRUCTURE
 # =========================================================
 
-def _school_document_for_setup(user_id):
-    """Resolve the one school the owner or its appointed Principal may configure."""
-    user_key = str(user_id or "").strip()
-    school = collection(SCHOOLS).find_one({
-        "owner_user_id": user_key,
-        "status": "active",
-    })
-    if school:
-        return school
-
-    membership = collection("jumuiya_elimu_school_members").find_one({
-        "user_id": user_key,
-        "role": "principal",
-        "status": "active",
-    })
-    school_id = str((membership or {}).get("school_id") or "").strip()
-    if school_id:
-        alternatives = [{"_id": school_id}, {"school_id": school_id}]
-        if ObjectId.is_valid(school_id):
-            alternatives.append({"_id": ObjectId(school_id)})
-        school = collection(SCHOOLS).find_one({"$or": alternatives, "status": "active"})
-        if school:
-            return school
-
-    raise APIError(
-        "An active school owner account or appointed Principal membership is required to configure this school.",
-        403,
-        "school_required",
-    )
+def _school_document_for_setup(user_id, *, require_configuration_role=False):
+    """Resolve a verified school for an active member, optionally enforcing setup authority."""
+    school = school_verification.require_accessible_school(user_id)
+    if require_configuration_role:
+        school_id = str(school.get("_id") or "")
+        is_owner = str(school.get("owner_user_id") or "") == str(user_id)
+        principal_member = collection("jumuiya_elimu_school_members").find_one({
+            "school_id": school_id,
+            "user_id": str(user_id),
+            "role": "principal",
+            "status": "active",
+        })
+        if not is_owner and not principal_member:
+            raise APIError(
+                "Only the school owner or appointed Principal can configure the academic structure.",
+                403,
+                "school_setup_forbidden",
+            )
+    return school
 
 
 def require_school_setup_access(user_id):
-    """Narrow access boundary for the owner and appointed Principal setup workflow."""
-    return _school_document_for_setup(user_id)
-
+    """Narrow setup boundary: verified school owner or appointed Principal only."""
+    return _school_document_for_setup(user_id, require_configuration_role=True)
 
 def require_school_academic_setup(user_id):
     """Block dependent academic writes until the school is properly established."""
@@ -4939,7 +4928,7 @@ def school_setup_status(user_id):
 
 
 def save_school_academic_setup(user_id, data):
-    school = _school_document_for_setup(user_id)
+    school = _school_document_for_setup(user_id, require_configuration_role=True)
     school_id = str(school["_id"])
     is_owner = str(school.get("owner_user_id") or "") == str(user_id)
     principal_member = collection("jumuiya_elimu_school_members").find_one({
