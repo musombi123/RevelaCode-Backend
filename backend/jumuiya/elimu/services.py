@@ -4695,3 +4695,96 @@ def dashboard(
             school
         ),
     }
+
+
+
+# =========================================================
+# SCHOOL ESTABLISHMENT / ACADEMIC STRUCTURE
+# =========================================================
+
+def school_setup_status(user_id):
+    school = _school_document(user_id)
+    setup = school.get("academic_setup") or {}
+    levels = setup.get("levels") if isinstance(setup.get("levels"), list) else []
+    streams = setup.get("streams_by_level") if isinstance(setup.get("streams_by_level"), dict) else {}
+    courses = setup.get("courses_by_level") if isinstance(setup.get("courses_by_level"), dict) else {}
+    complete = bool(levels) and all(
+        isinstance(streams.get(level), list) and streams.get(level)
+        and isinstance(courses.get(level), list) and courses.get(level)
+        for level in levels
+    )
+    return {
+        "school_id": str(school.get("_id") or ""),
+        "school_name": school.get("name") or "",
+        "academic_setup": {
+            "levels": levels,
+            "streams_by_level": streams,
+            "courses_by_level": courses,
+            "academic_year": setup.get("academic_year") or "",
+        },
+        "class_stream_records": collection(CLASSES).count_documents({
+            "school_id": str(school["_id"]),
+            "status": "active",
+        }),
+        "complete": complete,
+        "next_step": "staff_and_learners" if complete else "academic_structure",
+    }
+
+
+def save_school_academic_setup(user_id, data):
+    school = _school_document(user_id)
+    school_id = str(school["_id"])
+    now = now_utc()
+
+    # Create one class-stream record for every configured stream. This is
+    # idempotent so saving the wizard again does not duplicate existing rows.
+    created_classes = 0
+    for level in data["levels"]:
+        for stream in data["streams_by_level"][level]:
+            existing = collection(CLASSES).find_one({
+                "school_id": school_id,
+                "name": level,
+                "stream": stream,
+                "status": "active",
+            })
+            if existing:
+                continue
+            document = class_document(school["_id"], {
+                "name": level,
+                "level": level,
+                "stream": stream,
+                "academic_year": data.get("academic_year") or school.get("academic_year") or "",
+                "status": "active",
+            })
+            collection(CLASSES).insert_one(document)
+            created_classes += 1
+
+    setup = {
+        "levels": data["levels"],
+        "streams_by_level": data["streams_by_level"],
+        "courses_by_level": data["courses_by_level"],
+        "academic_year": data.get("academic_year") or school.get("academic_year") or "",
+        "configured_by": str(user_id),
+        "configured_at": now,
+        "version": 1,
+    }
+    collection(SCHOOLS).update_one(
+        {"_id": school["_id"]},
+        {"$set": {"academic_setup": setup, "updated_at": now}},
+    )
+    log_action(
+        user_id,
+        "elimu.school.academic_structure_configured",
+        "school",
+        school["_id"],
+        {
+            "levels": len(data["levels"]),
+            "streams": sum(len(items) for items in data["streams_by_level"].values()),
+            "courses": sum(len(items) for items in data["courses_by_level"].values()),
+            "class_stream_records_created": created_classes,
+        },
+    )
+    return {
+        **school_setup_status(user_id),
+        "created_class_stream_records": created_classes,
+    }
