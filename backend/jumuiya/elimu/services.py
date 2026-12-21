@@ -714,6 +714,7 @@ def create_student(
     school = _school_document(
         user_id
     )
+    require_school_academic_setup(user_id)
 
     admission_number = str(
         data["admission_number"]
@@ -1400,6 +1401,7 @@ def create_assessment(
     school = _school_document(
         user_id
     )
+    require_school_academic_setup(user_id)
 
     student = collection(
         STUDENTS
@@ -4701,6 +4703,18 @@ def dashboard(
 # =========================================================
 # SCHOOL ESTABLISHMENT / ACADEMIC STRUCTURE
 # =========================================================
+
+def require_school_academic_setup(user_id):
+    """Block dependent academic writes until the school is properly established."""
+    status = school_setup_status(user_id)
+    if not status.get("complete"):
+        raise APIError(
+            "Complete school establishment before adding learners or recording assessments. Invite the Principal, configure every class level, then add streams and courses or subjects for each level.",
+            409,
+            "academic_structure_required",
+        )
+    return status
+
 
 def school_setup_status(user_id):
     school = _school_document(user_id)
