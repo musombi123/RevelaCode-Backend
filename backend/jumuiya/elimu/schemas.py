@@ -1651,11 +1651,17 @@ def academic_setup_payload(data):
     if any(item not in valid_sections for item in sections):
         raise ValueError("Choose valid school sections: ECD, Primary, Junior Secondary or Senior Secondary.")
 
-    # Section selection generates the standard class levels. Legacy clients
-    # remain compatible through the existing manually supplied levels field.
-    levels = levels_for_sections(sections) if sections else _list(data, "levels", max_items=40, item_max_len=100)
+    # Section selection generates standard class levels. Any additional
+    # levels supplied by the school are retained for non-standard structures.
+    supplied_levels = _list(data, "levels", max_items=40, item_max_len=100)
+    generated_levels = levels_for_sections(sections)
+    generated_keys = {item.casefold() for item in generated_levels}
+    additional_levels = [item for item in supplied_levels if item.casefold() not in generated_keys]
+    levels = generated_levels + additional_levels if sections else supplied_levels
     if not levels:
         raise ValueError("Select at least one school section or add a class level.")
+    if len(levels) > 40:
+        raise ValueError("A school cannot configure more than 40 class levels.")
 
     pathways = _list(data, "pathways", max_items=3, item_max_len=40)
     valid_pathways = {"stem", "social_sciences", "arts_sports"}
