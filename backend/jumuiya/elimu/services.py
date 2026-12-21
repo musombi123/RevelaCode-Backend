@@ -4735,12 +4735,48 @@ def dashboard(
 # SCHOOL ESTABLISHMENT / ACADEMIC STRUCTURE
 # =========================================================
 
+def _school_document_for_setup(user_id):
+    """Resolve the one school the owner or its appointed Principal may configure."""
+    user_key = str(user_id or "").strip()
+    school = collection(SCHOOLS).find_one({
+        "owner_user_id": user_key,
+        "status": "active",
+    })
+    if school:
+        return school
+
+    membership = collection("jumuiya_elimu_school_members").find_one({
+        "user_id": user_key,
+        "role": "principal",
+        "status": "active",
+    })
+    school_id = str((membership or {}).get("school_id") or "").strip()
+    if school_id:
+        alternatives = [{"_id": school_id}, {"school_id": school_id}]
+        if ObjectId.is_valid(school_id):
+            alternatives.append({"_id": ObjectId(school_id)})
+        school = collection(SCHOOLS).find_one({"$or": alternatives, "status": "active"})
+        if school:
+            return school
+
+    raise APIError(
+        "An active school owner account or appointed Principal membership is required to configure this school.",
+        403,
+        "school_required",
+    )
+
+
+def require_school_setup_access(user_id):
+    """Narrow access boundary for the owner and appointed Principal setup workflow."""
+    return _school_document_for_setup(user_id)
+
+
 def require_school_academic_setup(user_id):
     """Block dependent academic writes until the school is properly established."""
     status = school_setup_status(user_id)
     if not status.get("complete"):
         raise APIError(
-            "Complete school establishment before adding learners or recording assessments. Invite the Principal, configure every class level, then add streams and courses or subjects for each level.",
+            "Complete school establishment before adding learners or recording assessments. Confirm the Principal appointment, select the school sections, then configure streams and courses or subjects for each level.",
             409,
             "academic_structure_required",
         )
@@ -4748,18 +4784,19 @@ def require_school_academic_setup(user_id):
 
 
 def school_setup_status(user_id):
-    school = _school_document(user_id)
+    school = _school_document_for_setup(user_id)
+    school_id = str(school["_id"])
     setup = school.get("academic_setup") or {}
     levels = setup.get("levels") if isinstance(setup.get("levels"), list) else []
     streams = setup.get("streams_by_level") if isinstance(setup.get("streams_by_level"), dict) else {}
     courses = setup.get("courses_by_level") if isinstance(setup.get("courses_by_level"), dict) else {}
     principal_member = collection("jumuiya_elimu_school_members").find_one({
-        "school_id": str(school["_id"]),
+        "school_id": school_id,
         "role": "principal",
         "status": "active",
     })
     principal_invitation = collection("jumuiya_elimu_staff_invitations").find_one({
-        "school_id": str(school["_id"]),
+        "school_id": school_id,
         "role": "principal",
         "status": {"$in": ["invited", "pending"]},
     })
@@ -4770,26 +4807,56 @@ def school_setup_status(user_id):
         for level in levels
     )
     return {
-        "school_id": str(school.get("_id") or ""),
+        "school_id": school_id,
         "school_name": school.get("name") or "",
+        "school_type": setup.get("school_type") or "custom",
         "academic_setup": {
+            "sections": setup.get("sections") or [],
+            "school_type": setup.get("school_type") or "custom",
             "levels": levels,
             "streams_by_level": streams,
             "courses_by_level": courses,
             "academic_year": setup.get("academic_year") or "",
         },
+        "catalog": __import__(
+            "backend.jumuiya.elimu.school_structure",
+            fromlist=["school_setup_catalog"],
+        ).school_setup_catalog(),
         "class_stream_records": collection(CLASSES).count_documents({
-            "school_id": str(school["_id"]),
-            "status": "active",
+            "school_id": school_id,
+            "status": {"$nin": ["archived", "deleted", "inactive"]},
         }),
+        "learner_reconciliation": {
+            "total_learners": collection(STUDENTS).count_documents({"school_id": school_id}),
+            "learners_without_class": collection(STUDENTS).count_documents({
+                "school_id": school_id,
+                "$or": [
+                    {"class_name": {"$exists": False}},
+                    {"class_name": None},
+                    {"class_name": ""},
+                ],
+            }),
+        },
         "principal_invited": principal_invited,
+        "current_user_is_principal": bool(
+            collection("jumuiya_elimu_school_members").find_one({
+                "school_id": school_id,
+                "user_id": str(user_id),
+                "role": "principal",
+                "status": "active",
+            })
+        ),
         "complete": complete and principal_invited,
-        "next_step": ("principal_invitation" if not principal_invited else "academic_structure" if not complete else "staff_and_learners"),
+        "next_step": (
+            "principal_invitation" if not principal_invited
+            else "academic_structure" if not complete
+            else "staff_and_learners"
+        ),
     }
 
 
 def save_school_academic_setup(user_id, data):
-    school = _school_document(user_id)
+    school = _school_document_for_setup(user_id)
     school_id = str(school["_id"])
     is_owner = str(school.get("owner_user_id") or "") == str(user_id)
     principal_member = collection("jumuiya_elimu_school_members").find_one({
@@ -4815,14 +4882,14 @@ def save_school_academic_setup(user_id, data):
     })
     if not principal_invited:
         raise APIError(
-            "Invite the school Principal before configuring classes, streams and courses.",
+            "Appoint or invite the school Principal before configuring classes, streams and courses.",
             409,
             "principal_invitation_required",
         )
     now = now_utc()
 
     # Create one class-stream record for every configured stream. This is
-    # idempotent so saving the wizard again does not duplicate existing rows.
+    # idempotent and never changes or deletes existing learner records.
     created_classes = 0
     for level in data["levels"]:
         for stream in data["streams_by_level"][level]:
@@ -4830,7 +4897,7 @@ def save_school_academic_setup(user_id, data):
                 "school_id": school_id,
                 "name": level,
                 "stream": stream,
-                "status": "active",
+                "status": {"$nin": ["archived", "deleted", "inactive"]},
             })
             if existing:
                 continue
@@ -4845,13 +4912,15 @@ def save_school_academic_setup(user_id, data):
             created_classes += 1
 
     setup = {
+        "sections": data.get("sections") or [],
+        "school_type": data.get("school_type") or "custom",
         "levels": data["levels"],
         "streams_by_level": data["streams_by_level"],
         "courses_by_level": data["courses_by_level"],
         "academic_year": data.get("academic_year") or school.get("academic_year") or "",
         "configured_by": str(user_id),
         "configured_at": now,
-        "version": 1,
+        "version": 2,
     }
     collection(SCHOOLS).update_one(
         {"_id": school["_id"]},
@@ -4863,6 +4932,8 @@ def save_school_academic_setup(user_id, data):
         "school",
         school["_id"],
         {
+            "sections": setup["sections"],
+            "school_type": setup["school_type"],
             "levels": len(data["levels"]),
             "streams": sum(len(items) for items in data["streams_by_level"].values()),
             "courses": sum(len(items) for items in data["courses_by_level"].values()),
