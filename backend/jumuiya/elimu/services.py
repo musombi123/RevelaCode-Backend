@@ -28,6 +28,7 @@ from backend.jumuiya.elimu.models import (
     student_document,
 )
 from backend.jumuiya.elimu import school_verification
+from backend.jumuiya.elimu.school_structure import school_setup_catalog
 
 # =========================================================
 # COLLECTIONS
@@ -4819,10 +4820,7 @@ def school_setup_status(user_id):
             "courses_by_level": courses,
             "academic_year": setup.get("academic_year") or "",
         },
-        "catalog": __import__(
-            "backend.jumuiya.elimu.school_structure",
-            fromlist=["school_setup_catalog"],
-        ).school_setup_catalog(),
+        "catalog": school_setup_catalog(),
         "class_stream_records": collection(CLASSES).count_documents({
             "school_id": school_id,
             "status": {"$nin": ["archived", "deleted", "inactive"]},
