@@ -46,22 +46,33 @@ COURSES_BY_LEVEL = {
     },
     **{
         f"Grade {grade}": [
-            "English", "Kiswahili", "Mathematics", "Integrated Science",
-            "Agriculture", "Social Studies", "Pre-Technical Studies",
-            "Creative Arts and Sports", "Religious Education",
-            "Business Studies", "Computer Science", "Foreign Languages",
+            "English", "Kiswahili / Kenyan Sign Language", "Mathematics",
+            "Integrated Science", "Health Education",
+            "Pre-Technical and Pre-Career Education", "Social Studies",
+            "Christian Religious Education", "Islamic Religious Education",
+            "Hindu Religious Education", "Business Studies", "Agriculture",
+            "Life Skills Education", "Sports and Physical Education",
+            "Visual Arts", "Performing Arts", "Home Science",
+            "Computer Science", "Foreign Languages",
         ]
         for grade in range(7, 10)
     },
     **{
         f"Grade {grade}": [
-            "English", "Kiswahili", "Mathematics", "Advanced Mathematics", "Biology", "Chemistry",
-            "Physics", "General Science", "Agriculture", "Computer Studies",
-            "Business Studies", "Geography", "History and Citizenship",
-            "Christian Religious Education", "Islamic Religious Education",
-            "Hindu Religious Education", "Literature in English",
-            "French", "German", "Arabic", "Music and Dance",
-            "Theatre and Film", "Fine Arts", "Sports and Recreation",
+            "English", "Kiswahili / Kenyan Sign Language",
+            "Core Mathematics", "Essential Mathematics",
+            "Community Service Learning (CSL)",
+            "Biology", "Chemistry", "Physics", "General Science",
+            "Agriculture", "Computer Studies", "Home Science", "Aviation",
+            "Building Construction", "Electricity", "Metalwork",
+            "Power Mechanics", "Wood Technology", "Media Technology",
+            "Marine and Fisheries Technology", "Sports and Recreation",
+            "Music and Dance", "Theatre and Film", "Fine Arts",
+            "Literature in English", "Indigenous Languages",
+            "Fasihi ya Kiswahili", "Sign Language", "Arabic", "French",
+            "German", "Mandarin Chinese", "Christian Religious Education",
+            "Islamic Religious Education", "Hindu Religious Education",
+            "Business Studies", "History and Citizenship", "Geography",
         ]
         for grade in range(10, 13)
     },
@@ -72,24 +83,30 @@ SENIOR_PATHWAYS = [
         "id": "stem",
         "label": "STEM",
         "courses": [
-            "Advanced Mathematics", "Biology", "Chemistry", "Physics",
-            "General Science", "Computer Studies", "Agriculture",
+            "Biology", "Chemistry", "Physics", "General Science",
+            "Agriculture", "Computer Studies", "Home Science", "Aviation",
+            "Building Construction", "Electricity", "Metalwork",
+            "Power Mechanics", "Wood Technology", "Media Technology",
+            "Marine and Fisheries Technology",
         ],
     },
     {
         "id": "social_sciences",
         "label": "Social Sciences",
         "courses": [
-            "Geography", "History and Citizenship", "Business Studies",
-            "Literature in English", "French", "German", "Arabic",
+            "Literature in English", "Indigenous Languages", "Fasihi ya Kiswahili",
+            "Sign Language", "Arabic", "French", "German", "Mandarin Chinese",
+            "Christian Religious Education", "Islamic Religious Education",
+            "Hindu Religious Education", "Business Studies",
+            "History and Citizenship", "Geography",
         ],
     },
     {
         "id": "arts_sports",
         "label": "Arts and Sports Science",
         "courses": [
-            "Music and Dance", "Theatre and Film", "Fine Arts",
-            "Sports and Recreation",
+            "Sports and Recreation", "Music and Dance", "Theatre and Film",
+            "Fine Arts",
         ],
     },
 ]
