@@ -4708,6 +4708,17 @@ def school_setup_status(user_id):
     levels = setup.get("levels") if isinstance(setup.get("levels"), list) else []
     streams = setup.get("streams_by_level") if isinstance(setup.get("streams_by_level"), dict) else {}
     courses = setup.get("courses_by_level") if isinstance(setup.get("courses_by_level"), dict) else {}
+    principal_member = collection("jumuiya_elimu_school_members").find_one({
+        "school_id": str(school["_id"]),
+        "role": "principal",
+        "status": "active",
+    })
+    principal_invitation = collection("jumuiya_elimu_staff_invitations").find_one({
+        "school_id": str(school["_id"]),
+        "role": "principal",
+        "status": {"$in": ["invited", "pending"]},
+    })
+    principal_invited = bool(principal_member or principal_invitation)
     complete = bool(levels) and all(
         isinstance(streams.get(level), list) and streams.get(level)
         and isinstance(courses.get(level), list) and courses.get(level)
@@ -4726,7 +4737,8 @@ def school_setup_status(user_id):
             "school_id": str(school["_id"]),
             "status": "active",
         }),
-        "complete": complete,
+        "principal_invited": principal_invited,
+        "complete": complete and principal_invited,
         "next_step": "staff_and_learners" if complete else "academic_structure",
     }
 
@@ -4734,6 +4746,34 @@ def school_setup_status(user_id):
 def save_school_academic_setup(user_id, data):
     school = _school_document(user_id)
     school_id = str(school["_id"])
+    is_owner = str(school.get("owner_user_id") or "") == str(user_id)
+    principal_member = collection("jumuiya_elimu_school_members").find_one({
+        "school_id": school_id,
+        "user_id": str(user_id),
+        "role": "principal",
+        "status": "active",
+    })
+    if not is_owner and not principal_member:
+        raise APIError(
+            "Only the school owner or appointed Principal can configure the academic structure.",
+            403,
+            "school_setup_forbidden",
+        )
+    principal_invited = collection("jumuiya_elimu_school_members").find_one({
+        "school_id": school_id,
+        "role": "principal",
+        "status": "active",
+    }) or collection("jumuiya_elimu_staff_invitations").find_one({
+        "school_id": school_id,
+        "role": "principal",
+        "status": {"$in": ["invited", "pending"]},
+    })
+    if not principal_invited:
+        raise APIError(
+            "Invite the school Principal before configuring classes, streams and courses.",
+            409,
+            "principal_invitation_required",
+        )
     now = now_utc()
 
     # Create one class-stream record for every configured stream. This is
