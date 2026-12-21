@@ -26,6 +26,7 @@ from pymongo import ReturnDocument
 from backend.jumuiya.core.database import collection
 from backend.jumuiya.core.errors import APIError
 from backend.jumuiya.elimu.permissions import authorize
+from backend.jumuiya.elimu import services as elimu_services
 
 from ..staff.models import (
     COLLECTION as STAFF_COLLECTION,
@@ -634,6 +635,10 @@ def start_import(user_id: Any, import_id: str) -> dict[str, Any]:
             409,
             "principal_required_before_import",
         )
+    # Preview is non-destructive and remains available before setup. Starting
+    # the migration writes authoritative records, so require the complete
+    # Principal + levels + streams + courses/subjects setup first.
+    elimu_services.require_school_academic_setup(user_id)
     # Recover a batch whose request was interrupted for long enough to be stale.
     stale_before = now_utc() - timedelta(minutes=15)
     collection(IMPORT_BATCHES).update_many(
