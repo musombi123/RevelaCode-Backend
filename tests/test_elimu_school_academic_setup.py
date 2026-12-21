@@ -87,3 +87,37 @@ def test_require_school_academic_setup_allows_complete_school(monkeypatch):
     monkeypatch.setattr(services, "school_setup_status", lambda _user_id: expected)
 
     assert services.require_school_academic_setup("user-1") is expected
+
+
+def test_academic_setup_payload_generates_levels_for_comprehensive_school():
+    payload = academic_setup_payload({
+        "sections": ["ecd", "primary", "junior_secondary", "senior_secondary"],
+        "pathways": ["stem", "arts_sports"],
+        "streams_by_level": {
+            **{level: ["East", "West"] for level in ["PP1", "PP2"]},
+            **{f"Grade {grade}": ["A", "B"] for grade in range(1, 13)},
+        },
+        "courses_by_level": {
+            **{level: ["Language Activities"] for level in ["PP1", "PP2"]},
+            **{f"Grade {grade}": ["English"] for grade in range(1, 13)},
+        },
+        "academic_year": "2027",
+    })
+
+    assert payload["school_type"] == "comprehensive"
+    assert payload["sections"] == ["ecd", "primary", "junior_secondary", "senior_secondary"]
+    assert payload["levels"] == ["PP1", "PP2"] + [f"Grade {grade}" for grade in range(1, 13)]
+    assert payload["pathways"] == ["stem", "arts_sports"]
+
+
+def test_academic_setup_payload_rejects_unknown_school_section():
+    try:
+        academic_setup_payload({
+            "sections": ["university"],
+            "streams_by_level": {},
+            "courses_by_level": {},
+        })
+    except ValueError as exc:
+        assert "school sections" in str(exc).lower()
+    else:
+        raise AssertionError("Expected an invalid school section to be rejected")
