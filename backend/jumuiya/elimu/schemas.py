@@ -1630,3 +1630,61 @@ def event_payload(data):
             30,
         ),
     }
+
+
+
+# =========================================================
+# SCHOOL ESTABLISHMENT / ACADEMIC STRUCTURE
+# =========================================================
+
+def academic_setup_payload(data):
+    _object(data)
+
+    levels = _list(data, "levels", max_items=40, item_max_len=100)
+    if not levels:
+        raise ValueError("Add at least one class level before continuing.")
+
+    streams_raw = _dict(data, "streams_by_level", max_keys=40)
+    courses_raw = _dict(data, "courses_by_level", max_keys=40)
+
+    normalized_levels = []
+    seen = set()
+    for level in levels:
+        normalized = level.strip()
+        key = normalized.casefold()
+        if key in seen:
+            raise ValueError("Class levels must be unique.")
+        seen.add(key)
+        normalized_levels.append(normalized)
+
+    def normalize_map(source, label):
+        result = {}
+        for level in normalized_levels:
+            values = source.get(level)
+            if not isinstance(values, list):
+                raise ValueError(f"Add {label} for {level}.")
+            clean = []
+            seen_values = set()
+            for item in values:
+                if not isinstance(item, str):
+                    raise ValueError(f"{label.capitalize()} for {level} must be text.")
+                item = item.strip()
+                if not item:
+                    continue
+                if len(item) > 100:
+                    raise ValueError(f"{label.capitalize()} names must not exceed 100 characters.")
+                key = item.casefold()
+                if key not in seen_values:
+                    clean.append(item)
+                    seen_values.add(key)
+            if not clean:
+                raise ValueError(f"Add at least one {label} for {level}.")
+            result[level] = clean
+        return result
+
+    return {
+        "levels": normalized_levels,
+        "streams_by_level": normalize_map(streams_raw, "stream"),
+        "courses_by_level": normalize_map(courses_raw, "course or subject"),
+        "academic_year": _text(data, "academic_year", False, 30),
+    }
