@@ -26,7 +26,7 @@ from pymongo import ReturnDocument
 from backend.jumuiya.core.database import collection
 from backend.jumuiya.core.errors import APIError
 from backend.jumuiya.elimu.permissions import authorize
-from backend.jumuiya import services as elimu_services
+from backend.jumuiya.elimu import services as elimu_services
 
 from ..staff.models import (
     COLLECTION as STAFF_COLLECTION,
