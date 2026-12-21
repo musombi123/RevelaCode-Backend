@@ -4813,6 +4813,7 @@ def school_setup_status(user_id):
         "academic_setup": {
             "sections": setup.get("sections") or [],
             "school_type": setup.get("school_type") or "custom",
+            "pathways": setup.get("pathways") or [],
             "levels": levels,
             "streams_by_level": streams,
             "courses_by_level": courses,
@@ -4914,6 +4915,7 @@ def save_school_academic_setup(user_id, data):
     setup = {
         "sections": data.get("sections") or [],
         "school_type": data.get("school_type") or "custom",
+        "pathways": data.get("pathways") or [],
         "levels": data["levels"],
         "streams_by_level": data["streams_by_level"],
         "courses_by_level": data["courses_by_level"],
