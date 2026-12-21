@@ -4852,17 +4852,20 @@ def _reconcile_learners_to_classes(school_id):
 def school_setup_status(user_id):
     school = _school_document_for_setup(user_id)
     school_id = str(school["_id"])
+    school_id_values = [school_id]
+    if ObjectId.is_valid(school_id):
+        school_id_values.append(ObjectId(school_id))
     setup = school.get("academic_setup") or {}
     levels = setup.get("levels") if isinstance(setup.get("levels"), list) else []
     streams = setup.get("streams_by_level") if isinstance(setup.get("streams_by_level"), dict) else {}
     courses = setup.get("courses_by_level") if isinstance(setup.get("courses_by_level"), dict) else {}
     principal_member = collection("jumuiya_elimu_school_members").find_one({
-        "school_id": school_id,
+        "school_id": {"$in": school_id_values},
         "role": "principal",
         "status": "active",
     })
     principal_invitation = collection("jumuiya_elimu_staff_invitations").find_one({
-        "school_id": school_id,
+        "school_id": {"$in": school_id_values},
         "role": "principal",
         "status": {"$in": ["invited", "pending"]},
     })
@@ -4912,7 +4915,7 @@ def school_setup_status(user_id):
         "principal_invited": principal_invited,
         "current_user_is_principal": bool(
             collection("jumuiya_elimu_school_members").find_one({
-                "school_id": school_id,
+                "school_id": {"$in": school_id_values},
                 "user_id": str(user_id),
                 "role": "principal",
                 "status": "active",
@@ -4930,9 +4933,12 @@ def school_setup_status(user_id):
 def save_school_academic_setup(user_id, data):
     school = _school_document_for_setup(user_id, require_configuration_role=True)
     school_id = str(school["_id"])
+    school_id_values = [school_id]
+    if ObjectId.is_valid(school_id):
+        school_id_values.append(ObjectId(school_id))
     is_owner = str(school.get("owner_user_id") or "") == str(user_id)
     principal_member = collection("jumuiya_elimu_school_members").find_one({
-        "school_id": school_id,
+        "school_id": {"$in": school_id_values},
         "user_id": str(user_id),
         "role": "principal",
         "status": "active",
@@ -4944,11 +4950,11 @@ def save_school_academic_setup(user_id, data):
             "school_setup_forbidden",
         )
     principal_invited = collection("jumuiya_elimu_school_members").find_one({
-        "school_id": school_id,
+        "school_id": {"$in": school_id_values},
         "role": "principal",
         "status": "active",
     }) or collection("jumuiya_elimu_staff_invitations").find_one({
-        "school_id": school_id,
+        "school_id": {"$in": school_id_values},
         "role": "principal",
         "status": {"$in": ["invited", "pending"]},
     })
