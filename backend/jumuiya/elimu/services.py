@@ -4753,7 +4753,7 @@ def school_setup_status(user_id):
         }),
         "principal_invited": principal_invited,
         "complete": complete and principal_invited,
-        "next_step": "staff_and_learners" if complete else "academic_structure",
+        "next_step": ("principal_invitation" if not principal_invited else "academic_structure" if not complete else "staff_and_learners"),
     }
 
 
