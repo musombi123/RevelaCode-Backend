@@ -1640,9 +1640,33 @@ def event_payload(data):
 def academic_setup_payload(data):
     _object(data)
 
-    levels = _list(data, "levels", max_items=40, item_max_len=100)
+    from backend.jumuiya.elimu.school_structure import (
+        SECTION_DEFINITIONS,
+        levels_for_sections,
+        school_type_for_sections,
+    )
+
+    sections = _list(data, "sections", max_items=4, item_max_len=40)
+    valid_sections = set(SECTION_DEFINITIONS)
+    if any(item not in valid_sections for item in sections):
+        raise ValueError("Choose valid school sections: ECD, Primary, Junior Secondary or Senior Secondary.")
+
+    # Section selection generates standard class levels. Any additional
+    # levels supplied by the school are retained for non-standard structures.
+    supplied_levels = _list(data, "levels", max_items=40, item_max_len=100)
+    generated_levels = levels_for_sections(sections)
+    generated_keys = {item.casefold() for item in generated_levels}
+    additional_levels = [item for item in supplied_levels if item.casefold() not in generated_keys]
+    levels = generated_levels + additional_levels if sections else supplied_levels
     if not levels:
-        raise ValueError("Add at least one class level before continuing.")
+        raise ValueError("Select at least one school section or add a class level.")
+    if len(levels) > 40:
+        raise ValueError("A school cannot configure more than 40 class levels.")
+
+    pathways = _list(data, "pathways", max_items=3, item_max_len=40)
+    valid_pathways = {"stem", "social_sciences", "arts_sports"}
+    if any(item not in valid_pathways for item in pathways):
+        raise ValueError("Choose a valid senior secondary pathway.")
 
     streams_raw = _dict(data, "streams_by_level", max_keys=40)
     courses_raw = _dict(data, "courses_by_level", max_keys=40)
@@ -1652,10 +1676,9 @@ def academic_setup_payload(data):
     for level in levels:
         normalized = level.strip()
         key = normalized.casefold()
-        if key in seen:
-            continue
-        seen.add(key)
-        normalized_levels.append(normalized)
+        if key not in seen:
+            seen.add(key)
+            normalized_levels.append(normalized)
 
     def normalize_map(source, label):
         result = {}
@@ -1678,11 +1701,14 @@ def academic_setup_payload(data):
                     clean.append(item)
                     seen_values.add(key)
             if not clean:
-                raise ValueError(f"Add at least one {label} for {level}.")
+                raise ValueError(f"Choose at least one {label} for {level}.")
             result[level] = clean
         return result
 
     return {
+        "sections": sections,
+        "school_type": school_type_for_sections(sections),
+        "pathways": pathways,
         "levels": normalized_levels,
         "streams_by_level": normalize_map(streams_raw, "stream"),
         "courses_by_level": normalize_map(courses_raw, "course or subject"),

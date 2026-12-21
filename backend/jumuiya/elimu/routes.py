@@ -122,6 +122,18 @@ def require_school_account(fn):
     return wrapped
 
 
+def require_school_setup_access(fn):
+    """Allow only the school owner or its appointed Principal to configure setup."""
+
+    @wraps(fn)
+    @require_authenticated
+    def wrapped(*args, **kwargs):
+        services.require_school_setup_access(current_user_id())
+        return fn(*args, **kwargs)
+
+    return wrapped
+
+
 # =========================================================
 # HEALTH
 # =========================================================
@@ -248,13 +260,13 @@ def create_demo_school():
 # =========================================================
 
 @elimu_bp.get("/setup")
-@require_school_account
+@require_school_setup_access
 def get_school_setup():
     return ok(services.school_setup_status(current_user_id()))
 
 
 @elimu_bp.put("/setup/academic-structure")
-@require_school_account
+@require_school_setup_access
 def save_school_academic_structure():
     payload = validate(schemas.academic_setup_payload, body())
     return ok(
