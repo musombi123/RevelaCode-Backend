@@ -4784,6 +4784,82 @@ def require_school_academic_setup(user_id):
     return status
 
 
+def _normalized_class_value(value):
+    return " ".join(str(value or "").strip().casefold().split())
+
+
+def _exact_class_match_for_student(student, class_documents):
+    """Return a class only when the learner's existing class/stream is unambiguous."""
+    class_name = _normalized_class_value(student.get("class_name"))
+    if not class_name:
+        return None
+    candidates = [
+        item for item in class_documents
+        if class_name in {
+            _normalized_class_value(item.get("name")),
+            _normalized_class_value(item.get("level")),
+            _normalized_class_value(item.get("class_name")),
+        }
+    ]
+    student_stream = _normalized_class_value(student.get("stream"))
+    if student_stream:
+        candidates = [
+            item for item in candidates
+            if _normalized_class_value(item.get("stream")) == student_stream
+        ]
+    if len(candidates) != 1:
+        return None
+    return candidates[0]
+
+
+def _reconcile_learners_to_classes(school_id):
+    """Link learners only on an exact, unique class/stream match; never guess."""
+    class_documents = list(collection(CLASSES).find({
+        "school_id": school_id,
+        "status": {"$nin": ["archived", "deleted", "inactive"]},
+    }))
+    unlinked_query = {
+        "school_id": school_id,
+        "status": "active",
+        "$or": [
+            {"class_id": {"$exists": False}},
+            {"class_id": None},
+            {"class_id": ""},
+        ],
+    }
+    candidates = list(collection(STUDENTS).find(unlinked_query).limit(5000))
+    linked = 0
+    for student in candidates:
+        matched_class = _exact_class_match_for_student(student, class_documents)
+        if not matched_class:
+            continue
+        result = collection(STUDENTS).update_one(
+            {
+                "_id": student["_id"],
+                "school_id": school_id,
+                "$or": [
+                    {"class_id": {"$exists": False}},
+                    {"class_id": None},
+                    {"class_id": ""},
+                ],
+            },
+            {
+                "$set": {
+                    "class_id": str(matched_class.get("_id") or matched_class.get("class_id") or ""),
+                    "updated_at": now_utc(),
+                }
+            },
+        )
+        if result.modified_count:
+            linked += 1
+    remaining = collection(STUDENTS).count_documents(unlinked_query)
+    return {
+        "candidates_reviewed": len(candidates),
+        "linked_by_exact_match": linked,
+        "needs_manual_review": remaining,
+    }
+
+
 def school_setup_status(user_id):
     school = _school_document_for_setup(user_id)
     school_id = str(school["_id"])
@@ -4828,6 +4904,14 @@ def school_setup_status(user_id):
         "learner_reconciliation": {
             "total_learners": collection(STUDENTS).count_documents({"school_id": school_id}),
             "learners_without_class": collection(STUDENTS).count_documents({
+                "school_id": school_id,
+                "$or": [
+                    {"class_id": {"$exists": False}},
+                    {"class_id": None},
+                    {"class_id": ""},
+                ],
+            }),
+            "learners_without_class_name": collection(STUDENTS).count_documents({
                 "school_id": school_id,
                 "$or": [
                     {"class_name": {"$exists": False}},
@@ -4940,7 +5024,9 @@ def save_school_academic_setup(user_id, data):
             "class_stream_records_created": created_classes,
         },
     )
+    reconciliation = _reconcile_learners_to_classes(school_id)
     return {
         **school_setup_status(user_id),
         "created_class_stream_records": created_classes,
+        "learner_reconciliation_result": reconciliation,
     }
