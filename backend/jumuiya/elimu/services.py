@@ -4809,7 +4809,11 @@ def _reconcile_learners_to_classes(school_id):
     """Link learners only on an exact, unique class/stream match; never guess."""
     class_documents = list(collection(CLASSES).find({
         "school_id": school_id,
-        "status": {"$nin": ["archived", "deleted", "inactive"]},
+        "$or": [
+            {"status": "active"},
+            {"status": {"$exists": False}},
+            {"status": None},
+        ],
     }))
     unlinked_query = {
         "school_id": school_id,
@@ -4895,7 +4899,11 @@ def school_setup_status(user_id):
         "catalog": school_setup_catalog(),
         "class_stream_records": collection(CLASSES).count_documents({
             "school_id": school_id,
-            "status": {"$nin": ["archived", "deleted", "inactive"]},
+            "$or": [
+                {"status": "active"},
+                {"status": {"$exists": False}},
+                {"status": None},
+            ],
         }),
         "learner_reconciliation": {
             "total_learners": collection(STUDENTS).count_documents({"school_id": school_id}),
