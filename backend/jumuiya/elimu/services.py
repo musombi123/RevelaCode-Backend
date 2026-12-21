@@ -4569,7 +4569,11 @@ def dashboard(
     ).count_documents(
         {
             "school_id": school_id,
-            "status": "active",
+            "$or": [
+                {"status": "active"},
+                {"status": {"$exists": False}},
+                {"status": None},
+            ],
         }
     )
 
