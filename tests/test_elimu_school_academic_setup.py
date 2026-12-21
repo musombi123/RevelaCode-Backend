@@ -57,3 +57,33 @@ def test_academic_setup_payload_rejects_level_without_courses():
         assert "course" in str(exc).lower()
     else:
         raise AssertionError("Expected a validation error for missing courses")
+
+
+
+def test_require_school_academic_setup_blocks_incomplete_school(monkeypatch):
+    from backend.jumuiya.core.errors import APIError
+    from backend.jumuiya.elimu import services
+
+    monkeypatch.setattr(
+        services,
+        "school_setup_status",
+        lambda _user_id: {"complete": False, "next_step": "academic_structure"},
+    )
+
+    try:
+        services.require_school_academic_setup("user-1")
+    except APIError as exc:
+        assert exc.status_code == 409
+        assert exc.code == "academic_structure_required"
+        assert "Principal" in exc.message
+    else:
+        raise AssertionError("Expected incomplete school setup to block dependent writes")
+
+
+def test_require_school_academic_setup_allows_complete_school(monkeypatch):
+    from backend.jumuiya.elimu import services
+
+    expected = {"complete": True, "next_step": "staff_and_learners"}
+    monkeypatch.setattr(services, "school_setup_status", lambda _user_id: expected)
+
+    assert services.require_school_academic_setup("user-1") is expected
