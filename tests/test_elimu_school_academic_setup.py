@@ -145,3 +145,15 @@ def test_exact_class_match_does_not_guess_missing_class_name():
         {"class_name": "", "stream": "East"},
         [{"_id": "class-a", "name": "Grade 4", "stream": "East"}],
     ) is None
+
+def test_academic_setup_payload_preserves_custom_levels_with_selected_sections():
+    levels = ["Grade 1", "Grade 2", "Grade 3", "Grade 4", "Grade 5", "Grade 6", "Baby Class"]
+    payload = academic_setup_payload({
+        "sections": ["primary"],
+        "levels": levels,
+        "streams_by_level": {level: ["A"] for level in levels},
+        "courses_by_level": {level: ["English"] for level in levels},
+    })
+
+    assert payload["levels"] == levels
+    assert payload["streams_by_level"]["Baby Class"] == ["A"]
