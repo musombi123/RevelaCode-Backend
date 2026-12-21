@@ -55,7 +55,7 @@ COURSES_BY_LEVEL = {
     },
     **{
         f"Grade {grade}": [
-            "English", "Kiswahili", "Mathematics", "Biology", "Chemistry",
+            "English", "Kiswahili", "Mathematics", "Advanced Mathematics", "Biology", "Chemistry",
             "Physics", "General Science", "Agriculture", "Computer Studies",
             "Business Studies", "Geography", "History and Citizenship",
             "Christian Religious Education", "Islamic Religious Education",
