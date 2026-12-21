@@ -640,6 +640,37 @@ def create_class(
     school = _school_document(
         user_id
     )
+    setup_status = require_school_academic_setup(user_id)
+    setup = setup_status.get("academic_setup") or {}
+    levels = setup.get("levels") or []
+    streams_by_level = setup.get("streams_by_level") or {}
+    requested_level = str(data.get("level") or data.get("name") or "").strip()
+    requested_stream = str(data.get("stream") or "").strip()
+    configured_level = next(
+        (level for level in levels if str(level).casefold() == requested_level.casefold()),
+        None,
+    )
+    if not configured_level or not requested_stream:
+        raise APIError(
+            "Choose a configured class level and stream from School establishment.",
+            422,
+            "class_outside_academic_structure",
+        )
+    configured_stream = next(
+        (
+            stream
+            for stream in streams_by_level.get(configured_level, [])
+            if str(stream).casefold() == requested_stream.casefold()
+        ),
+        None,
+    )
+    if not configured_stream:
+        raise APIError(
+            "This stream is not configured for the selected class level. Update School establishment first.",
+            422,
+            "class_outside_academic_structure",
+        )
+    data = {**data, "name": configured_level, "level": configured_level, "stream": configured_stream}
 
     document = class_document(
         school["_id"],
