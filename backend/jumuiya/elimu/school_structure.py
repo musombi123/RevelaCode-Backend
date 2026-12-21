@@ -27,7 +27,7 @@ COURSES_BY_LEVEL = {
     "PP1": [
         "Language Activities", "Mathematical Activities",
         "Environmental Activities", "Psychomotor and Creative Activities",
-        "Religious Education Activities",
+        "Religious Education Activities", "Indigenous Language Activities",
     ],
     "PP2": [
         "Language Activities", "Mathematical Activities",
