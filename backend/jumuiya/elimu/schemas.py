@@ -1653,7 +1653,7 @@ def academic_setup_payload(data):
         normalized = level.strip()
         key = normalized.casefold()
         if key in seen:
-            raise ValueError("Class levels must be unique.")
+            continue
         seen.add(key)
         normalized_levels.append(normalized)
 
