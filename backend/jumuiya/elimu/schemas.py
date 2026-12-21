@@ -1657,6 +1657,11 @@ def academic_setup_payload(data):
     if not levels:
         raise ValueError("Select at least one school section or add a class level.")
 
+    pathways = _list(data, "pathways", max_items=3, item_max_len=40)
+    valid_pathways = {"stem", "social_sciences", "arts_sports"}
+    if any(item not in valid_pathways for item in pathways):
+        raise ValueError("Choose a valid senior secondary pathway.")
+
     streams_raw = _dict(data, "streams_by_level", max_keys=40)
     courses_raw = _dict(data, "courses_by_level", max_keys=40)
 
@@ -1697,6 +1702,7 @@ def academic_setup_payload(data):
     return {
         "sections": sections,
         "school_type": school_type_for_sections(sections),
+        "pathways": pathways,
         "levels": normalized_levels,
         "streams_by_level": normalize_map(streams_raw, "stream"),
         "courses_by_level": normalize_map(courses_raw, "course or subject"),
