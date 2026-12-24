@@ -29,7 +29,7 @@ def test_cross_hub_candidate_builder_uses_verified_marketplace_service(monkeypat
 
     def fake_listings(*, user_id, hub, category):
         calls.append((user_id, hub, category))
-        if hub != "biashara":
+        if hub is not None:
             return []
         return [{
             "id": "listing-123",
@@ -55,7 +55,7 @@ def test_cross_hub_candidate_builder_uses_verified_marketplace_service(monkeypat
         limit=20,
     )
 
-    assert calls == [("viewer-1", "biashara", None)]
+    assert calls == [("viewer-1", None, None)]
     assert len(candidates) == 1
     listing = candidates[0]
     assert listing["id"] == "listing:listing-123"
