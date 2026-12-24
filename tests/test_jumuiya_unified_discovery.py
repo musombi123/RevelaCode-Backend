@@ -37,7 +37,7 @@ def test_cross_hub_candidate_builder_uses_verified_marketplace_service(monkeypat
     monkeypatch.setattr(
         routes,
         "feed_candidates",
-        lambda *args, **kwargs: [
+        lambda *args, **kwargs: [] if kwargs.get("hub") == "biashara" else [
             {
                 "id": "post:1",
                 "entity_type": "post",
