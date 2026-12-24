@@ -1,7 +1,29 @@
 from __future__ import annotations
 
 import ast
+import sys
+import types
 from pathlib import Path
+
+
+# Import Community routes without requiring a live MongoDB connection.
+if "backend.db" not in sys.modules:
+    _test_db_module = types.ModuleType("backend.db")
+
+    class _ImportOnlyCollection:
+        def __init__(self, name):
+            self.name = name
+
+    class _ImportOnlyDatabase:
+        def __getitem__(self, name):
+            return _ImportOnlyCollection(name)
+
+        def get_collection(self, name):
+            return _ImportOnlyCollection(name)
+
+    _test_db_module.db = _ImportOnlyDatabase()
+    _test_db_module.get_db = lambda: _test_db_module.db
+    sys.modules["backend.db"] = _test_db_module
 
 from backend.jumuiya.community import discovery, routes
 
