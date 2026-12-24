@@ -280,9 +280,9 @@ def discovery_cross_hub_candidates(
             rows = []
         else:
             blocked_status = (
-            "inactive", "disabled", "suspended", "blocked", "banned",
-            "deleted", "revoked", "pending_invitation",
-        )
+                "inactive", "disabled", "suspended", "blocked", "banned",
+                "deleted", "revoked", "pending_invitation",
+            )
             member_query = {
                 "$and": [
                     {"is_active": {"$ne": False}},
