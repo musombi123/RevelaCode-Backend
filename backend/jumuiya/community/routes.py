@@ -249,7 +249,7 @@ def discovery_cross_hub_candidates(
                 continue
             seen_listing_ids.add(listing_id)
             candidates.append({
-                "id": listing_id,
+                "id": "listing:" + listing_id,
                 "entity_id": listing_id,
                 "entity_type": "product",
                 "type": "offer",
@@ -271,46 +271,48 @@ def discovery_cross_hub_candidates(
                     "type": "listing",
                     "id": listing_id,
                 },
-                "intent_fit": True if intent_is_commerce(query) else False,
             })
 
     # The member directory is intentionally a narrow public projection.
     # Keep its eligibility rule aligned with /community/members.
     try:
-        blocked_status = (
+        if normalized_hubs and "community" not in normalized_hubs:
+            rows = []
+        else:
+            blocked_status = (
             "inactive", "disabled", "suspended", "blocked", "banned",
             "deleted", "revoked", "pending_invitation",
         )
-        member_query = {
-            "$and": [
-                {"is_active": {"$ne": False}},
-                {"status": {"$not": {
-                    "$regex": r"^(" + "|".join(blocked_status) + r")$",
-                    "$options": "i",
-                }}},
-            ]
-        }
-        if normalized_query:
-            import re as _re
-            escaped = _re.escape(str(query).strip())
-            member_query["$and"].append({
-                "$or": [
-                    {field: {"$regex": escaped, "$options": "i"}}
-                    for field in ("full_name", "fullName", "display_name", "name", "username")
+            member_query = {
+                "$and": [
+                    {"is_active": {"$ne": False}},
+                    {"status": {"$not": {
+                        "$regex": r"^(" + "|".join(blocked_status) + r")$",
+                        "$options": "i",
+                    }}},
                 ]
-            })
-        rows = list(
-            get_db()["users"].find(
-                member_query,
-                {
-                    "_id": 1, "id": 1, "user_id": 1,
-                    "full_name": 1, "fullName": 1, "display_name": 1,
-                    "name": 1, "username": 1,
-                    "avatar_url": 1, "avatar": 1, "profile_image": 1,
-                    "created_at": 1, "joined_at": 1,
-                },
-            ).sort([("created_at", -1), ("_id", -1)]).limit(100)
-        )
+            }
+            if normalized_query:
+                import re as _re
+                escaped = _re.escape(str(query).strip())
+                member_query["$and"].append({
+                    "$or": [
+                        {field: {"$regex": escaped, "$options": "i"}}
+                        for field in ("full_name", "fullName", "display_name", "name", "username")
+                    ]
+                })
+            rows = list(
+                get_db()["users"].find(
+                    member_query,
+                    {
+                        "_id": 1, "id": 1, "user_id": 1,
+                        "full_name": 1, "fullName": 1, "display_name": 1,
+                        "name": 1, "username": 1,
+                        "avatar_url": 1, "avatar": 1, "profile_image": 1,
+                        "created_at": 1, "joined_at": 1,
+                    },
+                ).sort([("created_at", -1), ("_id", -1)]).limit(100)
+            )
         member_ids = [
             str(row.get("id") or row.get("user_id") or row.get("_id"))
             for row in rows
@@ -346,7 +348,7 @@ def discovery_cross_hub_candidates(
             if isinstance(joined, datetime):
                 joined = joined.isoformat()
             candidates.append({
-                "id": member_id,
+                "id": "member:" + member_id,
                 "entity_id": member_id,
                 "entity_type": "person",
                 "type": "person",
@@ -363,11 +365,6 @@ def discovery_cross_hub_candidates(
         pass
 
     return candidates
-
-
-def intent_is_commerce(query):
-    normalized = str(query or "").strip().lower()
-    return normalized in {"buy", "sell"}
 
 
 
