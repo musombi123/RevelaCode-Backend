@@ -39,6 +39,7 @@ from backend.jumuiya.community import (
     schemas,
     services,
 )
+from backend.jumuiya.marketplace import services as marketplace_services
 
 
 # =========================================================
@@ -169,6 +170,206 @@ def candidate_limit_for_discovery(
 # =========================================================
 # COMMUNITY INTELLIGENCE HELPERS
 # =========================================================
+
+def discovery_cross_hub_candidates(
+    user_id,
+    *,
+    query=None,
+    hubs=None,
+    category=None,
+    limit=100,
+):
+    """
+    Build a bounded, public-safe candidate pool from connected Jumuiya
+    surfaces. Each source retains its own eligibility rules; this function
+    only maps allowlisted fields into the shared Discovery contract.
+
+    Included sources:
+      - active Community posts (via services.feed)
+      - active Marketplace listings (via marketplace.services.listings,
+        including its verified-farmer / reviewed-farm safeguards)
+      - eligible public member directory profiles (users projection only)
+
+    Private group membership, private business records, contact details,
+    account credentials and school/farm operational records are not searched.
+    """
+    normalized_hubs = {
+        str(value or "").strip().lower()
+        for value in (hubs or [])
+        if str(value or "").strip()
+    }
+    normalized_query = str(query or "").strip().lower()
+    candidates = feed_candidates(
+        user_id,
+        category=category,
+        hub=next(iter(normalized_hubs), None) if len(normalized_hubs) == 1 else None,
+        search=query or None,
+        limit=min(100, max(50, limit * 4)),
+    )
+
+    # Marketplace listings are exposed through the existing eligibility
+    # service. Never query the collection directly here: that would bypass
+    # its Shamba farmer and farm verification checks.
+    marketplace_hubs = ("biashara", "shamba", "elimu", "community")
+    requested_market_hubs = [
+        hub for hub in marketplace_hubs
+        if not normalized_hubs or hub in normalized_hubs
+    ]
+    seen_listing_ids = set()
+    for market_hub in requested_market_hubs:
+        try:
+            listings = marketplace_services.listings(
+                user_id=user_id,
+                hub=market_hub,
+                category=category,
+            )
+        except Exception:
+            # Discovery remains available when an optional connected surface
+            # is temporarily unavailable; do not fabricate replacement data.
+            continue
+
+        for listing in listings[:100]:
+            if not isinstance(listing, dict):
+                continue
+            title = str(listing.get("title") or "").strip()
+            description = str(listing.get("description") or "").strip()
+            listing_hub = str(listing.get("hub") or market_hub).strip().lower()
+            listing_id = str(listing.get("id") or listing.get("_id") or "")
+            if not title or not listing_id or listing_id in seen_listing_ids:
+                continue
+            if normalized_hubs and listing_hub not in normalized_hubs:
+                continue
+            searchable = " ".join((
+                title,
+                description,
+                str(listing.get("category") or ""),
+                str(listing.get("location") or ""),
+            )).lower()
+            if normalized_query and normalized_query not in searchable:
+                continue
+            seen_listing_ids.add(listing_id)
+            candidates.append({
+                "id": listing_id,
+                "entity_id": listing_id,
+                "entity_type": "product",
+                "type": "offer",
+                "post_type": "offer",
+                "hub": listing_hub,
+                "title": title[:180],
+                "name": title[:180],
+                "description": description[:600],
+                "body": description[:600],
+                "category": str(listing.get("category") or "")[:80],
+                "location": str(listing.get("location") or "")[:120],
+                "price": listing.get("price"),
+                "currency": str(listing.get("currency") or "KES")[:3],
+                "unit": str(listing.get("unit") or "")[:40],
+                "quantity_available": listing.get("quantity_available"),
+                "created_at": listing.get("created_at"),
+                "source": {
+                    "hub": listing_hub,
+                    "type": "listing",
+                    "id": listing_id,
+                },
+                "intent_fit": True if intent_is_commerce(query) else False,
+            })
+
+    # The member directory is intentionally a narrow public projection.
+    # Keep its eligibility rule aligned with /community/members.
+    try:
+        blocked_status = (
+            "inactive", "disabled", "suspended", "blocked", "banned",
+            "deleted", "revoked", "pending_invitation",
+        )
+        member_query = {
+            "$and": [
+                {"is_active": {"$ne": False}},
+                {"status": {"$not": {
+                    "$regex": r"^(" + "|".join(blocked_status) + r")$",
+                    "$options": "i",
+                }}},
+            ]
+        }
+        if normalized_query:
+            import re as _re
+            escaped = _re.escape(str(query).strip())
+            member_query["$and"].append({
+                "$or": [
+                    {field: {"$regex": escaped, "$options": "i"}}
+                    for field in ("full_name", "fullName", "display_name", "name", "username")
+                ]
+            })
+        rows = list(
+            get_db()["users"].find(
+                member_query,
+                {
+                    "_id": 1, "id": 1, "user_id": 1,
+                    "full_name": 1, "fullName": 1, "display_name": 1,
+                    "name": 1, "username": 1,
+                    "avatar_url": 1, "avatar": 1, "profile_image": 1,
+                    "created_at": 1, "joined_at": 1,
+                },
+            ).sort([("created_at", -1), ("_id", -1)]).limit(100)
+        )
+        member_ids = [
+            str(row.get("id") or row.get("user_id") or row.get("_id"))
+            for row in rows
+            if row.get("id") is not None or row.get("user_id") is not None or row.get("_id") is not None
+        ]
+        profile_by_user = {}
+        if member_ids:
+            profiles = collection("jumuiya_profiles").find(
+                {"user_id": {"$in": member_ids}},
+                {"_id": 0, "user_id": 1, "full_name": 1, "avatar_url": 1},
+            )
+            profile_by_user = {
+                str(profile.get("user_id")): profile
+                for profile in profiles
+                if profile.get("user_id") is not None
+            }
+        for row in rows:
+            raw_id = row.get("id") or row.get("user_id") or row.get("_id")
+            if raw_id is None:
+                continue
+            member_id = str(raw_id)
+            profile = profile_by_user.get(member_id, {})
+            name = (
+                profile.get("full_name") or row.get("full_name")
+                or row.get("fullName") or row.get("display_name")
+                or row.get("name") or row.get("username") or "RevelaCode member"
+            )
+            avatar = (
+                profile.get("avatar_url") or row.get("avatar_url")
+                or row.get("avatar") or row.get("profile_image")
+            )
+            joined = row.get("created_at") or row.get("joined_at")
+            if isinstance(joined, datetime):
+                joined = joined.isoformat()
+            candidates.append({
+                "id": member_id,
+                "entity_id": member_id,
+                "entity_type": "person",
+                "type": "person",
+                "hub": "community",
+                "title": str(name)[:120],
+                "name": str(name)[:120],
+                "avatar_url": str(avatar)[:1000] if avatar else None,
+                "created_at": joined,
+                "source": {"hub": "community", "type": "member", "id": member_id},
+            })
+    except Exception:
+        # The separately authenticated member-directory route remains
+        # available; a profile lookup failure must not break post discovery.
+        pass
+
+    return candidates
+
+
+def intent_is_commerce(query):
+    normalized = str(query or "").strip().lower()
+    return normalized in {"buy", "sell"}
+
+
 
 def feed_candidates(
     user_id,
@@ -890,20 +1091,12 @@ def get_discovery():
         "type",
     )
 
-    # Current candidate source is Community's existing feed. The filters
-    # remain useful now, and the service/discovery layer can later expand
-    # Discovery into full cross-hub entities.
-    candidates = feed_candidates(
+    candidates = discovery_cross_hub_candidates(
         user_id,
-        category=request.args.get(
-            "category",
-        ),
-        hub=hubs[0] if hubs else None,
-        post_type=None,
-        search=query or None,
-        limit=candidate_limit_for_discovery(
-            limit,
-        ),
+        query=query or None,
+        hubs=hubs,
+        category=request.args.get("category"),
+        limit=candidate_limit_for_discovery(limit),
     )
 
     user_context = {
