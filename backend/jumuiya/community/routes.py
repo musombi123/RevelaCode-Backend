@@ -208,70 +208,66 @@ def discovery_cross_hub_candidates(
     )
 
     # Marketplace listings are exposed through the existing eligibility
-    # service. Never query the collection directly here: that would bypass
-    # its Shamba farmer and farm verification checks.
-    marketplace_hubs = ("biashara", "shamba", "elimu", "community")
-    requested_market_hubs = [
-        hub for hub in marketplace_hubs
-        if not normalized_hubs or hub in normalized_hubs
-    ]
+    # service. A single all-hubs read preserves its Shamba verification
+    # safeguards and avoids repeating the same collection scan per hub.
     seen_listing_ids = set()
-    for market_hub in requested_market_hubs:
-        try:
-            listings = marketplace_services.listings(
-                user_id=user_id,
-                hub=market_hub,
-                category=category,
-            )
-        except Exception:
-            # Discovery remains available when an optional connected surface
-            # is temporarily unavailable; do not fabricate replacement data.
-            continue
+    try:
+        listings = marketplace_services.listings(
+            user_id=user_id,
+            hub=None,
+            category=category,
+        )
+    except Exception:
+        # Discovery remains available when an optional connected surface
+        # is temporarily unavailable; do not fabricate replacement data.
+        listings = []
 
-        for listing in listings[:100]:
-            if not isinstance(listing, dict):
-                continue
-            title = str(listing.get("title") or "").strip()
-            description = str(listing.get("description") or "").strip()
-            listing_hub = str(listing.get("hub") or market_hub).strip().lower()
-            listing_id = str(listing.get("id") or listing.get("_id") or "")
-            if not title or not listing_id or listing_id in seen_listing_ids:
-                continue
-            if normalized_hubs and listing_hub not in normalized_hubs:
-                continue
-            searchable = " ".join((
-                title,
-                description,
-                str(listing.get("category") or ""),
-                str(listing.get("location") or ""),
-            )).lower()
-            if normalized_query and normalized_query not in searchable:
-                continue
-            seen_listing_ids.add(listing_id)
-            candidates.append({
-                "id": "listing:" + listing_id,
-                "entity_id": listing_id,
-                "entity_type": "product",
-                "type": "offer",
-                "post_type": "offer",
+    for listing in listings[:100]:
+        if not isinstance(listing, dict):
+            continue
+        title = str(listing.get("title") or "").strip()
+        description = str(listing.get("description") or "").strip()
+        listing_hub = str(listing.get("hub") or "community").strip().lower()
+        listing_id = str(listing.get("id") or listing.get("_id") or "")
+        if not title or not listing_id or listing_id in seen_listing_ids:
+            continue
+        if normalized_hubs and listing_hub not in normalized_hubs:
+            continue
+        if listing_hub not in {"biashara", "shamba", "elimu", "community"}:
+            continue
+        searchable = " ".join((
+            title,
+            description,
+            str(listing.get("category") or ""),
+            str(listing.get("location") or ""),
+        )).lower()
+        if normalized_query and normalized_query not in searchable:
+            continue
+        seen_listing_ids.add(listing_id)
+        candidates.append({
+            "id": "listing:" + listing_id,
+            "entity_id": listing_id,
+            "entity_type": "product",
+            "type": "offer",
+            "post_type": "offer",
+            "hub": listing_hub,
+            "title": title[:180],
+            "name": title[:180],
+            "description": description[:600],
+            "body": description[:600],
+            "category": str(listing.get("category") or "")[:80],
+            "location": str(listing.get("location") or "")[:120],
+            "price": listing.get("price"),
+            "currency": str(listing.get("currency") or "KES")[:3],
+            "unit": str(listing.get("unit") or "")[:40],
+            "quantity_available": listing.get("quantity_available"),
+            "created_at": listing.get("created_at"),
+            "source": {
                 "hub": listing_hub,
-                "title": title[:180],
-                "name": title[:180],
-                "description": description[:600],
-                "body": description[:600],
-                "category": str(listing.get("category") or "")[:80],
-                "location": str(listing.get("location") or "")[:120],
-                "price": listing.get("price"),
-                "currency": str(listing.get("currency") or "KES")[:3],
-                "unit": str(listing.get("unit") or "")[:40],
-                "quantity_available": listing.get("quantity_available"),
-                "created_at": listing.get("created_at"),
-                "source": {
-                    "hub": listing_hub,
-                    "type": "listing",
-                    "id": listing_id,
-                },
-            })
+                "type": "listing",
+                "id": listing_id,
+            },
+        })
 
     # The member directory is intentionally a narrow public projection.
     # Keep its eligibility rule aligned with /community/members.
