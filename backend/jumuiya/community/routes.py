@@ -15,7 +15,7 @@ from bson.errors import InvalidId
 import cloudinary
 from cloudinary import uploader
 from PIL import Image, UnidentifiedImageError
-from flask import Blueprint, request
+from flask import Blueprint, current_app, request
 
 from backend.db import get_db
 
@@ -219,7 +219,8 @@ def discovery_cross_hub_candidates(
         )
     except Exception:
         # Discovery remains available when an optional connected surface
-        # is temporarily unavailable; do not fabricate replacement data.
+        # is temporarily unavailable; keep the failure visible to operators.
+        current_app.logger.exception("Marketplace candidates unavailable during Community discovery.")
         listings = []
 
     for listing in listings[:100]:
@@ -289,8 +290,7 @@ def discovery_cross_hub_candidates(
                 ]
             }
             if normalized_query:
-                import re as _re
-                escaped = _re.escape(str(query).strip())
+                escaped = re.escape(str(query).strip())
                 member_query["$and"].append({
                     "$or": [
                         {field: {"$regex": escaped, "$options": "i"}}
@@ -357,8 +357,8 @@ def discovery_cross_hub_candidates(
             })
     except Exception:
         # The separately authenticated member-directory route remains
-        # available; a profile lookup failure must not break post discovery.
-        pass
+        # available; keep profile lookup failures visible to operators.
+        current_app.logger.exception("Member candidates unavailable during Community discovery.")
 
     return candidates
 
@@ -1060,6 +1060,13 @@ def get_discovery():
         )
         .strip()
     )
+
+    if len(query) > 100:
+        raise APIError(
+            "Search query must be 100 characters or fewer.",
+            422,
+            "search_query_too_long",
+        )
 
     intent = (
         request.args.get(
