@@ -598,7 +598,8 @@ def subscription_duration_days(plan):
         return 365
     if interval == "term":
         try:
-            days = int(plan.get("duration_days") or 120)
+            raw_days = plan.get("duration_days")
+            days = int(120 if raw_days in (None, "") else raw_days)
         except (TypeError, ValueError):
             raise ValueError("Invalid term duration.") from None
         if days < 1 or days > 180:
