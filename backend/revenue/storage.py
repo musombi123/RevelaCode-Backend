@@ -14,8 +14,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-import cloudinary
-from cloudinary import uploader, utils
 from bson import ObjectId
 from bson.errors import InvalidId
 from flask import jsonify, request
@@ -36,6 +34,11 @@ VIDEO_EXTENSIONS = {".mp4", ".mov", ".m4v", ".webm"}
 DOCUMENT_EXTENSIONS = {".pdf", ".docx", ".xlsx", ".pptx", ".txt", ".csv"}
 _INDEXES_READY = False
 
+cloudinary = None
+uploader = None
+utils = None
+
+
 def _now():
     return datetime.now(timezone.utc)
 
@@ -50,8 +53,17 @@ def cloudinary_storage_configured():
 
 
 def _configure_cloudinary():
+    global cloudinary, uploader, utils
     if not cloudinary_storage_configured():
         raise APIError("Private cloud storage is not configured.", 503, "storage_provider_not_configured")
+    try:
+        import cloudinary as cloudinary_module
+        from cloudinary import uploader as cloudinary_uploader, utils as cloudinary_utils
+    except ImportError as exc:
+        raise APIError("The Cloudinary storage provider dependency is unavailable.", 503, "storage_provider_dependency_unavailable") from exc
+    cloudinary = cloudinary_module
+    uploader = cloudinary_uploader
+    utils = cloudinary_utils
     if not os.getenv("CLOUDINARY_URL", "").strip():
         cloudinary.config(
             cloud_name=os.getenv("CLOUDINARY_CLOUD_NAME", "").strip(),
