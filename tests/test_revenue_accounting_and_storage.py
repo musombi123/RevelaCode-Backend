@@ -156,7 +156,8 @@ def test_storage_snapshot_defaults_to_local_and_exposes_active_plan_quota(monkey
 
     assert snapshot["mode"] == "local"
     assert snapshot["local_storage_available"] is True
-    assert snapshot["cloud_storage_available"] is True
+    assert snapshot["cloud_storage_entitled"] is True
+    assert snapshot["cloud_storage_available"] is False
     assert snapshot["cloud_quota_gb"] == 10
     assert snapshot["provider_configured"] is False
 
@@ -173,5 +174,6 @@ def test_storage_snapshot_does_not_enable_cloud_without_quota(monkeypatch):
     snapshot = subscriptions._storage_snapshot("customer-1")
 
     assert snapshot["mode"] == "local"
+    assert snapshot["cloud_storage_entitled"] is False
     assert snapshot["cloud_storage_available"] is False
     assert snapshot["cloud_quota_gb"] == 0
