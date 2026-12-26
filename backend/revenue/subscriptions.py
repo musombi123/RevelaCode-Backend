@@ -1044,7 +1044,10 @@ def _storage_snapshot(user_id):
     mode = str(preference.get("mode") or "local").strip().lower()
     if mode not in {"local", "cloud", "hybrid"}:
         mode = "local"
-    provider_configured = False
+    provider_configured = bool(os.getenv("CLOUDINARY_URL", "").strip()) or all(
+        os.getenv(key, "").strip()
+        for key in ("CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET")
+    )
     cloud_entitled = quota_gb > 0
     cloud_available = cloud_entitled and provider_configured
     if not cloud_available and mode != "local":
@@ -1059,8 +1062,13 @@ def _storage_snapshot(user_id):
         "cloud_quota_bytes": quota_gb * 1024 * 1024 * 1024,
         "subscription_plan": subscription.get("plan_code") if subscription else None,
         "subscription_ends_at": _iso(_as_utc(subscription.get("ends_at"))) if subscription else None,
-        "provider_configured": False,
-        "provider_note": "Cloud object-storage provider and credentials must be configured before file uploads can use cloud storage.",
+        "provider_configured": provider_configured,
+        "provider": "cloudinary" if provider_configured else None,
+        "provider_note": (
+            "Private Cloudinary storage is configured. Files use authenticated delivery and short-lived signed downloads."
+            if provider_configured else
+            "Cloud storage credentials must be configured before cloud uploads can be used."
+        ),
     }
 
 
