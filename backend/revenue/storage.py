@@ -203,7 +203,6 @@ def _usage_snapshot(user_id, entitlement):
 @require_authenticated
 def storage_list_files():
     user_id = _owner()
-    _configure_cloudinary()
     entitlement = _storage_snapshot(user_id)
     _ensure_indexes()
     rows = collection(FILES_COLLECTION).find({"user_id": user_id}).sort("created_at", DESCENDING).limit(200)
@@ -288,12 +287,13 @@ def storage_upload_file():
         }
         if result.get("asset_id"):
             document["asset_id"] = str(result["asset_id"])
+        usage_snapshot = _usage_snapshot(user_id, entitlement)
         inserted = collection(FILES_COLLECTION).insert_one(document)
         document["_id"] = inserted.inserted_id
         return jsonify({
             "success": True,
             "file": _public_file(document),
-            "usage": _usage_snapshot(user_id, entitlement),
+            "usage": usage_snapshot,
             "message": "File stored privately in RevelaAI cloud storage.",
         }), 201
     except APIError:
