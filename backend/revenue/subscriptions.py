@@ -45,7 +45,7 @@ HUBS = {
 ADMIN_ROLES = ("admin", "platform_admin", "super_admin", "revelacode_admin")
 PREMIUM_FEATURES = {
     "premium", "advanced_ai", "image_generation", "document_analysis",
-    "voice_generation", "long_memory", "advanced_analytics",
+    "voice_generation", "long_memory", "cloud_storage", "hybrid_sync", "advanced_analytics",
     "advanced_reports", "automation", "expanded_history", "seller_tools", "vision_analysis",
     # Faith-specific service contracts share the same central subscription/trial engine.
     "faith_courses", "faith_workspace", "faith_companion", "faith_group_tools",
@@ -63,6 +63,12 @@ HUB_PLAN_FEATURES = {
         "elimu_small": {"premium"},
         "elimu_standard": {"premium", "advanced_reports"},
         "elimu_advanced": {"premium", "advanced_reports", "automation", "expanded_history"},
+        "elimu_small_term": {"premium"},
+        "elimu_standard_term": {"premium", "advanced_reports"},
+        "elimu_advanced_term": {"premium", "advanced_reports", "automation", "expanded_history"},
+        "elimu_small_annual": {"premium"},
+        "elimu_standard_annual": {"premium", "advanced_reports"},
+        "elimu_advanced_annual": {"premium", "advanced_reports", "automation", "expanded_history"},
     },
     "shamba": {
         "shamba_plus": {"premium", "expanded_history"},
@@ -269,6 +275,8 @@ def _public_subscription(row):
         "status": status,
         "starts_at": _iso(starts_at),
         "ends_at": _iso(ends_at),
+        "interval": row.get("interval"),
+        "storage_quota_gb": int((row.get("plan_snapshot") or {}).get("storage_quota_gb") or 0),
         "created_at": _iso(row.get("created_at")),
     }
 
@@ -588,6 +596,8 @@ def _subscription_plan_snapshot(plan):
         "currency": str(plan.get("currency") or CURRENCY_DEFAULT).upper(),
         "interval": str(plan.get("interval") or "").strip().lower(),
         "status": str(plan.get("status") or "").strip().lower(),
+        "duration_days": int(plan.get("duration_days") or 0),
+        "storage_quota_gb": int(plan.get("storage_quota_gb") or 0),
     }
 
 
@@ -640,8 +650,8 @@ def activate_verified_payment(event, plan_override=None):
         return _error("This plan was not published for paid checkout when the payment was initiated.", 409, "plan_not_purchasable")
     if plan.get("hub") not in HUBS:
         return _error("One-time campaigns are not subscription plans.", 400, "subscription_plan_required")
-    if plan.get("interval") not in {"month", "year"}:
-        return _error("Only monthly and yearly subscriptions can activate hub access.", 400, "invalid_subscription_interval")
+    if plan.get("interval") not in {"month", "term", "year"}:
+        return _error("Only monthly, per-term and yearly subscriptions can activate hub access.", 400, "invalid_subscription_interval")
 
     try:
         expected = to_money(plan.get("amount"), allow_zero=False)
@@ -743,7 +753,14 @@ def activate_verified_payment(event, plan_override=None):
             previous_ends.append(ends_at)
     starts_at = max([_as_utc(now), *previous_ends])
     interval = plan["interval"]
-    ends_at = starts_at + (timedelta(days=365) if interval == "year" else timedelta(days=30))
+    duration_days = (
+        365 if interval == "year" else
+        int(plan.get("duration_days") or 120) if interval == "term" else
+        30
+    )
+    if duration_days < 1 or duration_days > 730:
+        return _error("The subscription duration is invalid.", 409, "invalid_subscription_duration")
+    ends_at = starts_at + timedelta(days=duration_days)
     subscription = {
         "user_id": str(canonical_event["user_id"]),
         "hub": plan["hub"],
