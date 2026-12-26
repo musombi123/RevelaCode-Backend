@@ -29,6 +29,7 @@ LIVESTOCK = "jumuiya_shamba_livestock"
 LIVESTOCK_PRODUCTION = "jumuiya_shamba_livestock_production"
 ANIMALS = "jumuiya_shamba_animals"
 VETERINARY = "jumuiya_shamba_veterinary_records"
+REPRODUCTION = "jumuiya_shamba_animal_reproduction"
 TASKS = "jumuiya_shamba_operations_tasks"
 LEDGER = "jumuiya_shamba_ledger"
 TASK_STATES = {"pending", "in_progress", "completed", "cancelled"}
@@ -102,6 +103,7 @@ def operations_overview(farm_id):
     crops = services.list_crops(user_id, farm_id)
     production = _list(LIVESTOCK_PRODUCTION, user_id, farm_id, 200)
     veterinary = _list(VETERINARY, user_id, farm_id, 500)
+    reproduction = _list(REPRODUCTION, user_id, farm_id, 1000)
     now = datetime.now(timezone.utc)
     veterinary_due = []
     for record in veterinary:
@@ -151,7 +153,7 @@ def operations_overview(farm_id):
     return ok({
         "farm": farm, "plots": plots, "crops": crops, "livestock": livestock, "animals": animals,
         "production": production, "livestock_performance": livestock_performance,
-        "veterinary": veterinary, "veterinary_due": veterinary_due,
+        "veterinary": veterinary, "veterinary_due": veterinary_due, "reproduction": reproduction,
         "crop_journey": crop_journey, "tasks": tasks,
         "ledger": ledger, "summary": {
             "plot_count": len(plots), "crop_count": len(crops),
@@ -363,6 +365,39 @@ def _owned_animal(user_id, farm_id, animal_id):
     return animal
 
 
+
+def _validated_media_urls(value):
+    if value in (None, ""):
+        return []
+    if not isinstance(value, list) or len(value) > 12:
+        raise APIError("photo_urls must be a list containing at most 12 URLs.", 422, "animal_media_invalid")
+    urls = []
+    for raw in value:
+        url = str(raw or "").strip()
+        if not (url.startswith("https://") or url.startswith("http://")) or len(url) > 2048:
+            raise APIError("Each animal photo must be an HTTP(S) media URL.", 422, "animal_media_invalid")
+        urls.append(url)
+    return list(dict.fromkeys(urls))
+
+
+def _validated_attachments(value):
+    if value in (None, ""):
+        return []
+    if not isinstance(value, list) or len(value) > 20:
+        raise APIError("attachments must be a list containing at most 20 items.", 422, "animal_attachment_invalid")
+    result = []
+    for item in value:
+        if not isinstance(item, dict):
+            raise APIError("Each attachment must be an object.", 422, "animal_attachment_invalid")
+        url = str(item.get("url") or "").strip()
+        if not (url.startswith("https://") or url.startswith("http://")) or len(url) > 2048:
+            raise APIError("Each attachment requires an HTTP(S) URL.", 422, "animal_attachment_invalid")
+        result.append({"url": url, "name": str(item.get("name") or "Attachment")[:160],
+                       "kind": str(item.get("kind") or "document")[:40],
+                       "content_type": str(item.get("content_type") or "")[:120]})
+    return result
+
+
 def create_livestock_animal_record(user_id, farm_id, group_id, data):
     _farm(user_id, farm_id)
     group = _owned_livestock(user_id, farm_id, group_id)
@@ -398,8 +433,14 @@ def create_livestock_animal_record(user_id, farm_id, group_id, data):
         "mother_tag": _text(data, "mother_tag", False, 80),
         "father_tag": _text(data, "father_tag", False, 80),
         "notes": _text(data, "notes", False, 1000),
+        "description": _text(data, "description", False, 1200),
+        "photo_urls": _validated_media_urls(data.get("photo_urls")),
+        "attachments": _validated_attachments(data.get("attachments")),
+        "marketplace": {"visibility": _text(data.get("marketplace", {}) if isinstance(data.get("marketplace"), dict) else {}, "visibility") or "private"},
         "status": "active", "created_at": now, "updated_at": now,
     }
+    if document["marketplace"]["visibility"] not in {"private", "farm", "market"}:
+        raise APIError("Marketplace visibility must be private, farm or market.", 422, "animal_visibility_invalid")
     result = collection(ANIMALS).insert_one(document)
     document["_id"] = result.inserted_id
     collection(LIVESTOCK).update_one(
