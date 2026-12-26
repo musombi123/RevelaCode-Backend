@@ -51,7 +51,13 @@ This release does not claim that automatic renewals, payment refunds, advertisin
 
 The finance-only accounting journal is available at `GET /api/revenue/admin/ledger/journals`. Each verified subscription payment creates an immutable balanced journal: debit M-PESA clearing (1100), credit deferred subscription revenue (2200). Revenue recognition as service is delivered is a separate accounting event; provider fees and settlement are not fabricated without provider statement data.
 
-RevelaAI storage preference endpoints are `GET /api/revenue/storage/me` and `PUT /api/revenue/storage/me` with `{"mode":"local"}`, `{"mode":"cloud"}`, or `{"mode":"hybrid"}`. Local mode is always available. Cloud/hybrid selection requires both an active AI subscription carrying a positive `storage_quota_gb` and a configured private object-storage provider. The current release reports quota entitlement separately from provider availability and keeps the effective mode local until the provider, credentials, malware scanning, and lifecycle policies are configured. These endpoints expose entitlement and preference only; they do not accept cloud uploads.
+RevelaAI storage preference endpoints are `GET /api/revenue/storage/me` and `PUT /api/revenue/storage/me` with `{"mode":"local"}`, `{"mode":"cloud"}`, or `{"mode":"hybrid"}`. Local mode is always available. Cloud/hybrid selection requires an active AI subscription with a positive `storage_quota_gb` and Cloudinary credentials (`CLOUDINARY_URL` or all of `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET`). The private storage API is:
+- `GET /api/revenue/storage/files` — list the authenticated user's cloud files and usage.
+- `POST /api/revenue/storage/files` — upload multipart field `file`; supports image, video, PDF, DOCX, XLSX, PPTX, TXT and CSV files up to 100 MB.
+- `GET /api/revenue/storage/files/{file_id}/download` — owner-only, five-minute signed download URL.
+- `DELETE /api/revenue/storage/files/{file_id}` — delete the owner's cloud file and release quota.
+
+Uploads are stored using Cloudinary's `authenticated` delivery type; public delivery URLs are never returned. Per-user quota reservations are atomic, and upload failure rolls back the reservation. Listing, downloading and deleting existing files remain available after a subscription expires so users can retrieve or remove their data; new uploads require an active plan and cloud/hybrid mode. Image/PDF/Office file signatures and text encoding are checked, but this release does not include malware scanning. Do not upload executable files or treat content validation as antivirus protection.
 
 The subscription catalogue supports `month`, `term`, and `year` intervals. Term plans carry a bounded `duration_days` value (1–180 days; default 120). Newly added prices remain `proposed` and cannot charge until an administrator explicitly publishes them.
 
