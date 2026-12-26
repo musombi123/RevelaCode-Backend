@@ -635,7 +635,8 @@ def share_shamba_media_to_community(farm_id, file_id):
     except (InvalidId, TypeError, ValueError):
         raise APIError("Invalid farm attachment identifier.", 400, "shamba_media_id_invalid")
 
-    media = collection(SHAMBA_RECORD_MEDIA_COLLECTION).find_one({
+    media_collection = collection(SHAMBA_RECORD_MEDIA_COLLECTION)
+    media = media_collection.find_one({
         "_id": media_id,
         "uploaded_by_user_id": user_id,
         "farm_id": str(farm_id),
@@ -651,12 +652,17 @@ def share_shamba_media_to_community(farm_id, file_id):
     if len(caption) > 10000:
         raise APIError("The caption is too long.", 422, "community_caption_too_long")
 
-    existing_post_id = media.get("community_post_id")
-    if existing_post_id:
+    if media.get("community_post_id"):
         raise APIError(
             "This farm attachment has already been published to Community Hub.",
             409,
             "shamba_media_already_shared",
+        )
+    if media.get("community_publish_token"):
+        raise APIError(
+            "This farm attachment is already being published. Check Community Hub before retrying.",
+            409,
+            "shamba_media_publish_in_progress",
         )
 
     public_id = str(media.get("public_id") or "")
@@ -665,39 +671,63 @@ def share_shamba_media_to_community(farm_id, file_id):
     if not public_id or not secure_url.startswith("https://") or resource_type not in {"image", "video"}:
         raise APIError("The farm attachment is missing a valid Cloudinary media reference.", 422, "shamba_media_reference_invalid")
 
-    community_media = collection("jumuiya_community_media").find_one({
-        "uploaded_by_user_id": user_id,
-        "source_shamba_media_id": str(media_id),
-    })
-    inserted_community_media = False
-    if not community_media:
-        community_document = {
-            "uploaded_by_user_id": user_id,
-            "file_name": str(media.get("file_name") or "Shamba farm media")[:180],
-            "kind": str(media.get("kind")),
-            "mime_type": str(media.get("mime_type") or ""),
-            "format": str(media.get("format") or ""),
-            "size_bytes": int(media.get("size_bytes") or 0),
-            "secure_url": secure_url,
-            "public_id": public_id,
-            "resource_type": resource_type,
-            "created_at": datetime.now(timezone.utc),
-            "source_shamba_media_id": str(media_id),
-            "source_farm_id": str(farm_id),
-            "source_entity_type": str(media.get("entity_type") or ""),
-            "source_entity_id": str(media.get("entity_id") or ""),
-        }
-        inserted = collection("jumuiya_community_media").insert_one(community_document)
-        community_document["_id"] = inserted.inserted_id
-        community_media = community_document
-        inserted_community_media = True
-
     entity_type = str(media.get("entity_type") or "")
     entity_id = str(media.get("entity_id") or "")
     entity = _shamba_media_target(user_id, farm_id, entity_type, entity_id)
     record_name = str(entity.get("name") or entity.get("animal_tag") or entity.get("crop_name") or entity.get("category") or "Farm record")
     title = str(data.get("title") or f"{record_name} · Farm update").strip()[:200]
+
+    # Atomic claim prevents two simultaneous taps/retries from creating duplicate posts.
+    publish_token = uuid4().hex
+    claim = media_collection.update_one(
+        {
+            "_id": media_id,
+            "uploaded_by_user_id": user_id,
+            "farm_id": str(farm_id),
+            "community_post_id": {"$exists": False},
+            "community_publish_token": {"$exists": False},
+        },
+        {"$set": {
+            "community_publish_token": publish_token,
+            "community_publish_started_at": datetime.now(timezone.utc),
+        }},
+    )
+    if getattr(claim, "matched_count", 0) != 1:
+        latest = media_collection.find_one({"_id": media_id}, {"community_post_id": 1})
+        if latest and latest.get("community_post_id"):
+            raise APIError("This farm attachment has already been published to Community Hub.", 409, "shamba_media_already_shared")
+        raise APIError("This farm attachment is already being published. Please check Community Hub before retrying.", 409, "shamba_media_publish_in_progress")
+
+    community_media_collection = collection("jumuiya_community_media")
+    community_media = community_media_collection.find_one({
+        "uploaded_by_user_id": user_id,
+        "source_shamba_media_id": str(media_id),
+    })
+    inserted_community_media = False
+    post_created = False
     try:
+        if not community_media:
+            community_document = {
+                "uploaded_by_user_id": user_id,
+                "file_name": str(media.get("file_name") or "Shamba farm media")[:180],
+                "kind": str(media.get("kind")),
+                "mime_type": str(media.get("mime_type") or ""),
+                "format": str(media.get("format") or ""),
+                "size_bytes": int(media.get("size_bytes") or 0),
+                "secure_url": secure_url,
+                "public_id": public_id,
+                "resource_type": resource_type,
+                "created_at": datetime.now(timezone.utc),
+                "source_shamba_media_id": str(media_id),
+                "source_farm_id": str(farm_id),
+                "source_entity_type": entity_type,
+                "source_entity_id": entity_id,
+            }
+            inserted = community_media_collection.insert_one(community_document)
+            community_document["_id"] = inserted.inserted_id
+            community_media = community_document
+            inserted_community_media = True
+
         from backend.jumuiya.community import schemas as community_schemas
         from backend.jumuiya.community import services as community_services
 
@@ -712,17 +742,32 @@ def share_shamba_media_to_community(farm_id, file_id):
             "attachments": [{"media_id": str(community_media["_id"])}],
         })
         post = community_services.create_post(user_id, post_payload)
+        post_created = True
         post_id = str(post.get("id") or post.get("_id") or "")
         if not post_id:
             raise APIError("Community Hub did not return a post identifier.", 502, "community_post_id_missing")
-        collection(SHAMBA_RECORD_MEDIA_COLLECTION).update_one(
-            {"_id": media_id, "uploaded_by_user_id": user_id, "farm_id": str(farm_id)},
+
+        saved = media_collection.update_one(
+            {
+                "_id": media_id,
+                "uploaded_by_user_id": user_id,
+                "farm_id": str(farm_id),
+                "community_publish_token": publish_token,
+            },
             {"$set": {
                 "community_post_id": post_id,
                 "community_media_id": str(community_media["_id"]),
                 "community_shared_at": datetime.now(timezone.utc),
+            }, "$unset": {
+                "community_publish_token": "",
+                "community_publish_started_at": "",
             }},
         )
+        if getattr(saved, "matched_count", 0) != 1:
+            # Keep the publish claim and Community media: the post already exists.
+            # This blocks retries from creating a duplicate while reconciliation occurs.
+            raise APIError("The Community post was created, but its farm backlink needs reconciliation. Do not retry this share.", 502, "shamba_community_backlink_pending")
+
         return created({
             "post": post,
             "community_post_id": post_id,
@@ -732,12 +777,28 @@ def share_shamba_media_to_community(farm_id, file_id):
             "source_entity_id": entity_id,
         }, "Farm media published to Community Hub.")
     except APIError:
-        if inserted_community_media:
-            collection("jumuiya_community_media").delete_one({"_id": community_media["_id"], "uploaded_by_user_id": user_id})
+        if not post_created:
+            if inserted_community_media:
+                community_media_collection.delete_one({
+                    "_id": community_media["_id"],
+                    "uploaded_by_user_id": user_id,
+                })
+            media_collection.update_one(
+                {"_id": media_id, "community_publish_token": publish_token},
+                {"$unset": {"community_publish_token": "", "community_publish_started_at": ""}},
+            )
         raise
     except Exception as exc:
-        if inserted_community_media:
-            collection("jumuiya_community_media").delete_one({"_id": community_media["_id"], "uploaded_by_user_id": user_id})
+        if not post_created:
+            if inserted_community_media:
+                community_media_collection.delete_one({
+                    "_id": community_media["_id"],
+                    "uploaded_by_user_id": user_id,
+                })
+            media_collection.update_one(
+                {"_id": media_id, "community_publish_token": publish_token},
+                {"$unset": {"community_publish_token": "", "community_publish_started_at": ""}},
+            )
         raise APIError("Unable to publish this farm media to Community Hub.", 502, "shamba_community_publish_failed") from exc
 
 
