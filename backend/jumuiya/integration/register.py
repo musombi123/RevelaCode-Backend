@@ -358,6 +358,24 @@ def register_jumuiya(app):
         name="ix_shamba_crop_tasks_owner_farm_crop_created",
     )
 
+    # Farmer OS operational record indexes.
+    collection("jumuiya_shamba_plots").create_index(
+        [("owner_user_id", 1), ("farm_id", 1), ("status", 1)],
+        name="ix_shamba_plots_owner_farm_status",
+    )
+    collection("jumuiya_shamba_livestock").create_index(
+        [("owner_user_id", 1), ("farm_id", 1), ("status", 1)],
+        name="ix_shamba_livestock_owner_farm_status",
+    )
+    collection("jumuiya_shamba_operations_tasks").create_index(
+        [("owner_user_id", 1), ("farm_id", 1), ("status", 1), ("due_date", 1)],
+        name="ix_shamba_operations_tasks_owner_farm_due",
+    )
+    collection("jumuiya_shamba_ledger").create_index(
+        [("owner_user_id", 1), ("farm_id", 1), ("occurred_at", -1)],
+        name="ix_shamba_ledger_owner_farm_date",
+    )
+
     app.register_blueprint(
         shamba_bp,
         url_prefix="/api/jumuiya/shamba",
