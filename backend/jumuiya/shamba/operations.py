@@ -407,6 +407,35 @@ def create_livestock_group_record(user_id, farm_id, data):
     return services.serialise(document)
 
 
+def update_livestock_group_record(user_id, farm_id, group_id, data):
+    _farm(user_id, farm_id)
+    group = _owned_livestock(user_id, farm_id, group_id)
+    update = {}
+    for field, limit in (("name", 100), ("breed", 100), ("production_unit", 40), ("production_notes", 500), ("housing_type", 80), ("notes", 1000)):
+        if field in data:
+            update[field] = _text(data, field, field == "name", limit)
+    if "count" in data:
+        count = _number(data, "count", True, 1)
+        if not count.is_integer():
+            raise APIError("count must be a whole number of animals.", 422, "livestock_count_invalid")
+        update["count"] = int(count)
+    if "status" in data:
+        status = _text(data, "status", True, 20).lower()
+        if status not in {"active", "inactive", "archived"}:
+            raise APIError("Choose active, inactive or archived.", 422, "livestock_status_invalid")
+        update["status"] = status
+    if not update:
+        raise APIError("No valid livestock fields were supplied.", 422, "empty_livestock_update")
+    updated = collection(LIVESTOCK).find_one_and_update(
+        {"_id": group["_id"], "owner_user_id": str(user_id), "farm_id": str(farm_id)},
+        {"$set": {**update, "updated_at": _now()}},
+        return_document=True,
+    )
+    if not updated:
+        raise APIError("Livestock group not found.", 404, "livestock_group_not_found")
+    return services.serialise(updated)
+
+
 def _create_calendar_reminder(user_id, title, description, when, reminder_minutes=15, all_day=False):
     if when is None:
         return None
@@ -663,31 +692,8 @@ def list_livestock(farm_id):
 @shamba_operations_bp.patch("/farms/<farm_id>/livestock/<group_id>")
 @require_authenticated
 def patch_livestock_group(farm_id, group_id):
-    user_id = str(current_user_id())
-    _farm(user_id, farm_id)
-    group = _owned_livestock(user_id, farm_id, group_id)
-    data = _body()
-    update = {}
-    for field, limit in (("name", 100), ("breed", 100), ("production_unit", 40), ("production_notes", 500), ("housing_type", 80), ("notes", 1000)):
-        if field in data:
-            update[field] = _text(data, field, field == "name", limit)
-    if "count" in data:
-        count = _number(data, "count", True, 1)
-        if not count.is_integer():
-            raise APIError("count must be a whole number of animals.", 422, "livestock_count_invalid")
-        update["count"] = int(count)
-    if "status" in data:
-        status = _text(data, "status", True, 20).lower()
-        if status not in {"active", "inactive", "archived"}:
-            raise APIError("Choose active, inactive or archived.", 422, "livestock_status_invalid")
-        update["status"] = status
-    if not update:
-        raise APIError("No valid livestock fields were supplied.", 422, "empty_livestock_update")
-    updated = collection(LIVESTOCK).find_one_and_update(
-        {"_id": group["_id"], "owner_user_id": user_id, "farm_id": str(farm_id)},
-        {"$set": {**update, "updated_at": _now()}}, return_document=True,
-    )
-    return ok(services.serialise(updated), "Livestock group updated.")
+    updated = update_livestock_group_record(str(current_user_id()), farm_id, group_id, _body())
+    return ok(updated, "Livestock group updated.")
 
 
 @shamba_operations_bp.get("/farms/<farm_id>/livestock/<group_id>/production")
