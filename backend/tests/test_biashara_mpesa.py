@@ -21,25 +21,25 @@ def test_mpesa_phone_rejects_invalid_numbers(value):
 def test_biashara_callback_url_requires_exact_https_path(monkeypatch):
     monkeypatch.setenv(
         "BIASHARA_MPESA_CALLBACK_URL",
-        "https://api.example.co.ke/api/jumuiya/biashara/payments/mpesa/callback",
+        "https://api.example.co.ke/api/jumuiya/biashara/payments/settlement-notice",
     )
     assert payments._callback_url().startswith("https://api.example.co.ke/")
 
     monkeypatch.setenv(
         "BIASHARA_MPESA_CALLBACK_URL",
-        "http://api.example.co.ke/api/jumuiya/biashara/payments/mpesa/callback",
+        "http://api.example.co.ke/api/jumuiya/biashara/payments/settlement-notice",
     )
     assert payments._callback_url() == ""
 
     monkeypatch.setenv(
         "BIASHARA_MPESA_CALLBACK_URL",
-        "https://api.example.co.ke/api/jumuiya/biashara/payments/mpesa/callback?debug=1",
+        "https://api.example.co.ke/api/jumuiya/biashara/payments/settlement-notice?debug=1",
     )
     assert payments._callback_url() == ""
 
     monkeypatch.setenv(
         "BIASHARA_MPESA_CALLBACK_URL",
-        "https://api.example.co.ke/api/revenue/providers/mpesa/callback",
+        "https://api.example.co.ke/api/jumuiya/biashara/payments/mpesa/callback",
     )
     assert payments._callback_url() == ""
 

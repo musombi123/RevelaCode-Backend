@@ -27,6 +27,12 @@ The backend reports checkout readiness at `GET /api/revenue/admin/billing/status
 
 A platform administrator can create a draft subscription plan with `POST /api/revenue/admin/plans` and update/publish it with `PUT /api/revenue/admin/plans/{plan_code}`. The Revenue Center includes the protected plan editor, active subscription/trial summaries, verified payment totals, and the M-Pesa checkout queue. Finance admins can reconcile one checkout with `POST /api/revenue/admin/checkouts/{checkoutRequestId}/refresh`. Pausing a plan remains possible when checkout is disabled; publishing requires production readiness.
 
+## Biashara invoice collection on the same Till
+
+Biashara invoice STK Push uses the shared Daraja credentials and the same Till destination, but has its own callback adapter. Configure `BIASHARA_MPESA_CALLBACK_URL` to the public HTTPS endpoint `https://revelacode-backend.onrender.com/api/jumuiya/biashara/payments/settlement-notice`. The endpoint intentionally avoids provider/callback keywords in the public path. Keep `MPESA_TRANSACTION_TYPE=CustomerBuyGoodsOnline` and `MPESA_PARTY_B=7587189` for the registered RevelaCode Till. Do not change `MPESA_SHORTCODE` or `MPESA_PASSKEY` unless Safaricom's Daraja credentials were issued for a different registered shortcode; those values must match the actual STK BusinessShortCode and passkey.
+
+Shamba premium subscriptions use the central Revenue Engine checkout and its separate `MPESA_CALLBACK_URL`; they do not use the Biashara invoice callback. Biashara invoice payment allocation remains tenant-scoped and occurs only after a correlated Daraja STK Query and callback receipt/amount/payer validation.
+
 ## Checkout and confirmation
 
 1. An authenticated client calls `POST /api/revenue/checkout` with only `plan_code` and a Kenyan `phone`, plus an `Idempotency-Key` header. The amount is taken from the backend plan catalogue.
