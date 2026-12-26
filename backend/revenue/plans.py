@@ -38,10 +38,13 @@ PLANS = [
         "currency": "KES",
         "interval": "month",
         "status": "proposed",
+        "storage_quota_gb": 10,
         "features": [
             "Higher AI usage allowance",
             "Expanded AI history",
             "Eligible advanced AI features",
+            "10 GB private cloud storage",
+            "Local, cloud or hybrid storage preference",
         ],
     },
     {
@@ -52,10 +55,13 @@ PLANS = [
         "currency": "KES",
         "interval": "month",
         "status": "proposed",
+        "storage_quota_gb": 50,
         "features": [
             "Higher AI usage allowance",
             "Advanced AI tools",
             "Priority access where available",
+            "50 GB private cloud storage",
+            "Local, cloud or hybrid storage preference",
         ],
     },
     {
@@ -116,7 +122,7 @@ PLANS = [
     },
     {
         "code": "elimu_small",
-        "name": "Elimu Small School",
+        "name": "Elimu Small School (Legacy)",
         "hub": "elimu",
         "amount": "499.00",
         "currency": "KES",
@@ -129,7 +135,7 @@ PLANS = [
     },
     {
         "code": "elimu_standard",
-        "name": "Elimu Standard",
+        "name": "Elimu Standard (Legacy)",
         "hub": "elimu",
         "amount": "1499.00",
         "currency": "KES",
@@ -142,7 +148,7 @@ PLANS = [
     },
     {
         "code": "elimu_advanced",
-        "name": "Elimu Advanced",
+        "name": "Elimu Advanced (Legacy)",
         "hub": "elimu",
         "amount": "2999.00",
         "currency": "KES",
@@ -152,6 +158,62 @@ PLANS = [
             "Advanced school administration",
             "Expanded reporting and controls",
         ],
+    },
+
+
+    {
+        "code": "elimu_small_monthly", "name": "Elimu Small School — Monthly",
+        "hub": "elimu", "amount": "1500.00", "currency": "KES",
+        "interval": "month", "status": "proposed",
+        "features": ["School administration features", "Plan-specific staff access"],
+    },
+    {
+        "code": "elimu_standard_monthly", "name": "Elimu Growing School — Monthly",
+        "hub": "elimu", "amount": "2500.00", "currency": "KES",
+        "interval": "month", "status": "proposed",
+        "features": ["Expanded school administration", "Additional reporting capabilities"],
+    },
+    {
+        "code": "elimu_advanced_monthly", "name": "Elimu Established School — Monthly",
+        "hub": "elimu", "amount": "4000.00", "currency": "KES",
+        "interval": "month", "status": "proposed",
+        "features": ["Advanced school administration", "Expanded reporting and controls"],
+    },
+    {
+        "code": "elimu_small_term", "name": "Elimu Small School — Per Term",
+        "hub": "elimu", "amount": "4500.00", "currency": "KES",
+        "interval": "term", "duration_days": 120, "status": "proposed",
+        "features": ["School administration features", "Plan-specific staff access"],
+    },
+    {
+        "code": "elimu_standard_term", "name": "Elimu Growing School — Per Term",
+        "hub": "elimu", "amount": "7500.00", "currency": "KES",
+        "interval": "term", "duration_days": 120, "status": "proposed",
+        "features": ["Expanded school administration", "Additional reporting capabilities"],
+    },
+    {
+        "code": "elimu_advanced_term", "name": "Elimu Established School — Per Term",
+        "hub": "elimu", "amount": "12000.00", "currency": "KES",
+        "interval": "term", "duration_days": 120, "status": "proposed",
+        "features": ["Advanced school administration", "Expanded reporting and controls"],
+    },
+    {
+        "code": "elimu_small_annual", "name": "Elimu Small School — Annual",
+        "hub": "elimu", "amount": "12000.00", "currency": "KES",
+        "interval": "year", "status": "proposed",
+        "features": ["School administration features", "Plan-specific staff access"],
+    },
+    {
+        "code": "elimu_standard_annual", "name": "Elimu Growing School — Annual",
+        "hub": "elimu", "amount": "20000.00", "currency": "KES",
+        "interval": "year", "status": "proposed",
+        "features": ["Expanded school administration", "Additional reporting capabilities"],
+    },
+    {
+        "code": "elimu_advanced_annual", "name": "Elimu Established School — Annual",
+        "hub": "elimu", "amount": "32000.00", "currency": "KES",
+        "interval": "year", "status": "proposed",
+        "features": ["Advanced school administration", "Expanded reporting and controls"],
     },
     {
         "code": "marketplace_starter",
@@ -183,7 +245,7 @@ PLANS = [
     },
 ]
 
-_EDITABLE_FIELDS = ("name", "amount", "interval", "status", "features", "best_value")
+_EDITABLE_FIELDS = ("name", "amount", "interval", "duration_days", "storage_quota_gb", "status", "features", "best_value")
 
 
 def _load_overrides():
@@ -200,7 +262,7 @@ def _is_paid_community_subscription(plan):
     """Community membership and hub access must never have a subscription fee."""
     if str(plan.get("hub") or "").strip().lower() != "community":
         return False
-    if str(plan.get("interval") or "").strip().lower() not in {"month", "year"}:
+    if str(plan.get("interval") or "").strip().lower() not in {"month", "term", "year"}:
         return False
     try:
         from decimal import Decimal, InvalidOperation
@@ -255,6 +317,8 @@ def list_plans(hub=None, *, include_retired=False):
             "amount": stored.get("amount", "0.00"),
             "currency": "KES",
             "interval": stored.get("interval", "month"),
+            "duration_days": stored.get("duration_days", 0),
+            "storage_quota_gb": stored.get("storage_quota_gb", 0),
             "status": stored.get("status", "proposed"),
             "features": list(stored.get("features") or []),
             "best_value": bool(stored.get("best_value", False)),
@@ -279,7 +343,7 @@ def get_pricing_status():
         if (
             plan.get("hub") in {"shamba", "biashara", "elimu", "smart_ai", "marketplace"}
             and plan.get("status") == "available"
-            and str(plan.get("interval", "")).lower() in {"month", "year"}
+            and str(plan.get("interval", "")).lower() in {"month", "term", "year"}
             and str(plan.get("amount", "0")) not in {"0", "0.0", "0.00"}
         ):
             return "published"

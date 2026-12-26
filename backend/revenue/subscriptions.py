@@ -45,7 +45,7 @@ HUBS = {
 ADMIN_ROLES = ("admin", "platform_admin", "super_admin", "revelacode_admin")
 PREMIUM_FEATURES = {
     "premium", "advanced_ai", "image_generation", "document_analysis",
-    "voice_generation", "long_memory", "advanced_analytics",
+    "voice_generation", "long_memory", "cloud_storage", "hybrid_sync", "advanced_analytics",
     "advanced_reports", "automation", "expanded_history", "seller_tools", "vision_analysis",
     # Faith-specific service contracts share the same central subscription/trial engine.
     "faith_courses", "faith_workspace", "faith_companion", "faith_group_tools",
@@ -63,6 +63,15 @@ HUB_PLAN_FEATURES = {
         "elimu_small": {"premium"},
         "elimu_standard": {"premium", "advanced_reports"},
         "elimu_advanced": {"premium", "advanced_reports", "automation", "expanded_history"},
+        "elimu_small_monthly": {"premium"},
+        "elimu_standard_monthly": {"premium", "advanced_reports"},
+        "elimu_advanced_monthly": {"premium", "advanced_reports", "automation", "expanded_history"},
+        "elimu_small_term": {"premium"},
+        "elimu_standard_term": {"premium", "advanced_reports"},
+        "elimu_advanced_term": {"premium", "advanced_reports", "automation", "expanded_history"},
+        "elimu_small_annual": {"premium"},
+        "elimu_standard_annual": {"premium", "advanced_reports"},
+        "elimu_advanced_annual": {"premium", "advanced_reports", "automation", "expanded_history"},
     },
     "shamba": {
         "shamba_plus": {"premium", "expanded_history"},
@@ -269,6 +278,8 @@ def _public_subscription(row):
         "status": status,
         "starts_at": _iso(starts_at),
         "ends_at": _iso(ends_at),
+        "interval": row.get("interval"),
+        "storage_quota_gb": int((row.get("plan_snapshot") or {}).get("storage_quota_gb") or 0),
         "created_at": _iso(row.get("created_at")),
     }
 
@@ -578,6 +589,25 @@ def revenue_billing_status():
     }), 200
 
 
+def subscription_duration_days(plan):
+    """Resolve a bounded subscription term without trusting client input."""
+    interval = str(plan.get("interval") or "").strip().lower()
+    if interval == "month":
+        return 30
+    if interval == "year":
+        return 365
+    if interval == "term":
+        try:
+            raw_days = plan.get("duration_days")
+            days = int(120 if raw_days in (None, "") else raw_days)
+        except (TypeError, ValueError):
+            raise ValueError("Invalid term duration.") from None
+        if days < 1 or days > 180:
+            raise ValueError("Term duration must be between 1 and 180 days.")
+        return days
+    raise ValueError("Unsupported subscription interval.")
+
+
 def _subscription_plan_snapshot(plan):
     """Persist the purchased terms so later price edits cannot strand a paid customer."""
     return {
@@ -588,6 +618,8 @@ def _subscription_plan_snapshot(plan):
         "currency": str(plan.get("currency") or CURRENCY_DEFAULT).upper(),
         "interval": str(plan.get("interval") or "").strip().lower(),
         "status": str(plan.get("status") or "").strip().lower(),
+        "duration_days": int(plan.get("duration_days") or 0),
+        "storage_quota_gb": int(plan.get("storage_quota_gb") or 0),
     }
 
 
@@ -640,8 +672,8 @@ def activate_verified_payment(event, plan_override=None):
         return _error("This plan was not published for paid checkout when the payment was initiated.", 409, "plan_not_purchasable")
     if plan.get("hub") not in HUBS:
         return _error("One-time campaigns are not subscription plans.", 400, "subscription_plan_required")
-    if plan.get("interval") not in {"month", "year"}:
-        return _error("Only monthly and yearly subscriptions can activate hub access.", 400, "invalid_subscription_interval")
+    if plan.get("interval") not in {"month", "term", "year"}:
+        return _error("Only monthly, per-term and yearly subscriptions can activate hub access.", 400, "invalid_subscription_interval")
 
     try:
         expected = to_money(plan.get("amount"), allow_zero=False)
@@ -683,6 +715,8 @@ def activate_verified_payment(event, plan_override=None):
             applied_subscription["receipt"] = received_receipt[:128]
         try:
             _record_confirmed_revenue_transaction(canonical_event, plan, applied_subscription)
+            from backend.revenue.accounting import post_subscription_payment
+            post_subscription_payment(canonical_event, plan, applied_subscription)
         except Exception:
             current_app.logger.exception("Verified payment could not be reconciled into the revenue ledger")
             return _error("Payment was verified but the transaction history needs reconciliation. Retry status refresh; do not pay again.", 503, "revenue_ledger_reconciliation_pending")
@@ -727,6 +761,8 @@ def activate_verified_payment(event, plan_override=None):
                     return _error("The payment event is marked applied but its subscription record is missing. Support reconciliation is required.", 503, "subscription_record_missing")
                 try:
                     _record_confirmed_revenue_transaction(canonical_event, plan, applied_subscription)
+                    from backend.revenue.accounting import post_subscription_payment
+                    post_subscription_payment(canonical_event, plan, applied_subscription)
                 except Exception:
                     current_app.logger.exception("Verified payment could not be reconciled into the revenue ledger")
                     return _error("Payment was verified but the transaction history needs reconciliation. Retry status refresh; do not pay again.", 503, "revenue_ledger_reconciliation_pending")
@@ -743,7 +779,11 @@ def activate_verified_payment(event, plan_override=None):
             previous_ends.append(ends_at)
     starts_at = max([_as_utc(now), *previous_ends])
     interval = plan["interval"]
-    ends_at = starts_at + (timedelta(days=365) if interval == "year" else timedelta(days=30))
+    try:
+        duration_days = subscription_duration_days(plan)
+    except ValueError:
+        return _error("The subscription duration is invalid.", 409, "invalid_subscription_duration")
+    ends_at = starts_at + timedelta(days=duration_days)
     subscription = {
         "user_id": str(canonical_event["user_id"]),
         "hub": plan["hub"],
@@ -774,6 +814,8 @@ def activate_verified_payment(event, plan_override=None):
     # marked complete. Retries can reconstruct the ledger entry from the snapshot.
     try:
         _record_confirmed_revenue_transaction(canonical_event, plan, subscription)
+        from backend.revenue.accounting import post_subscription_payment
+        post_subscription_payment(canonical_event, plan, subscription)
     except Exception:
         current_app.logger.exception("Subscription exists but verified payment ledger reconciliation failed")
         return _error("Payment was verified but the transaction history needs reconciliation. Retry status refresh; do not pay again.", 503, "revenue_ledger_reconciliation_pending")
@@ -983,3 +1025,79 @@ def revenue_admin_trials():
             "pages": (total + per_page - 1) // per_page,
         },
     }), 200
+
+
+STORAGE_PREFERENCES_COLLECTION = "jumuiya_revenue_storage_preferences"
+
+
+def _storage_snapshot(user_id):
+    """Return storage rights from the user's active RevelaAI subscription."""
+    subscription = _active_subscription(str(user_id), "smart_ai")
+    snapshot = subscription.get("plan_snapshot", {}) if subscription else {}
+    if not isinstance(snapshot, dict):
+        snapshot = {}
+    try:
+        quota_gb = max(0, min(2048, int(snapshot.get("storage_quota_gb") or 0)))
+    except (TypeError, ValueError):
+        quota_gb = 0
+    preference = collection(STORAGE_PREFERENCES_COLLECTION).find_one({"user_id": str(user_id)}) or {}
+    mode = str(preference.get("mode") or "local").strip().lower()
+    if mode not in {"local", "cloud", "hybrid"}:
+        mode = "local"
+    provider_configured = False
+    cloud_entitled = quota_gb > 0
+    cloud_available = cloud_entitled and provider_configured
+    if not cloud_available and mode != "local":
+        mode = "local"
+    return {
+        "mode": mode,
+        "local_storage_available": True,
+        "cloud_storage_entitled": cloud_entitled,
+        "cloud_storage_available": cloud_available,
+        "hybrid_storage_available": cloud_available,
+        "cloud_quota_gb": quota_gb,
+        "cloud_quota_bytes": quota_gb * 1024 * 1024 * 1024,
+        "subscription_plan": subscription.get("plan_code") if subscription else None,
+        "subscription_ends_at": _iso(_as_utc(subscription.get("ends_at"))) if subscription else None,
+        "provider_configured": False,
+        "provider_note": "Cloud object-storage provider and credentials must be configured before file uploads can use cloud storage.",
+    }
+
+
+@revenue_bp.get("/storage/me")
+@require_authenticated
+def revenue_storage_me():
+    """Return the authenticated user's local/cloud/hybrid storage entitlement."""
+    return jsonify({"success": True, "storage": _storage_snapshot(current_user_id())}), 200
+
+
+@revenue_bp.put("/storage/me")
+@require_authenticated
+def revenue_storage_update():
+    """Persist the user's storage preference without silently moving files."""
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return _error("A JSON request body is required.", 400, "invalid_json_body")
+    mode = str(payload.get("mode") or "").strip().lower()
+    if mode not in {"local", "cloud", "hybrid"}:
+        return _error("Storage mode must be local, cloud or hybrid.", 400, "invalid_storage_mode")
+    user_id = str(current_user_id())
+    snapshot = _storage_snapshot(user_id)
+    if mode in {"cloud", "hybrid"} and not snapshot["cloud_storage_entitled"]:
+        return _error("An active RevelaAI plan with cloud-storage capacity is required.", 403, "cloud_storage_entitlement_required")
+    if mode in {"cloud", "hybrid"} and not snapshot["cloud_storage_available"]:
+        return _error("Cloud storage is not operational yet. Local storage remains available while private object storage is configured.", 503, "cloud_storage_provider_not_configured")
+    now = now_utc()
+    collection(STORAGE_PREFERENCES_COLLECTION).update_one(
+        {"user_id": user_id},
+        {"$set": {"mode": mode, "updated_at": now}, "$setOnInsert": {"created_at": now}},
+        upsert=True,
+    )
+    log_action(
+        user_id=user_id,
+        action="revenue.storage.preference_updated",
+        resource="storage_preference",
+        resource_id=user_id,
+        metadata={"mode": mode},
+    )
+    return jsonify({"success": True, "storage": _storage_snapshot(user_id)}), 200

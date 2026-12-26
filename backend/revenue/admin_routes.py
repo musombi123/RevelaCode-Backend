@@ -40,7 +40,7 @@ PLATFORM_ADMIN_ROLES = (
     "revelacode_admin",
 )
 ALLOWED_PLAN_STATUSES = {"proposed", "available", "retired"}
-ALLOWED_INTERVALS = {"month", "year", "one_time"}
+ALLOWED_INTERVALS = {"month", "term", "year", "one_time"}
 
 
 def _error(message, status=400, code="invalid_request"):
@@ -112,8 +112,8 @@ def _validate_features(value):
 
 def _validate_plan_values(data, *, creating, existing=None):
     existing = existing or {}
-    allowed = {"code", "name", "hub", "amount", "interval", "status", "features", "best_value"} if creating else {
-        "name", "amount", "interval", "status", "features", "best_value"
+    allowed = {"code", "name", "hub", "amount", "interval", "duration_days", "storage_quota_gb", "status", "features", "best_value"} if creating else {
+        "name", "amount", "interval", "duration_days", "storage_quota_gb", "status", "features", "best_value"
     }
     extra = set(data) - allowed
     if extra:
@@ -148,8 +148,22 @@ def _validate_plan_values(data, *, creating, existing=None):
 
     interval = data.get("interval", existing.get("interval", "month"))
     if not isinstance(interval, str) or interval.strip().lower() not in ALLOWED_INTERVALS:
-        raise ValueError("Interval must be month, year, or one_time.")
+        raise ValueError("Interval must be month, term, year, or one_time.")
     values["interval"] = interval.strip().lower()
+
+    duration_value = data.get("duration_days", existing.get("duration_days"))
+    if values["interval"] == "term":
+        values["duration_days"] = _parse_positive_int(duration_value, "Term duration", 120, 180)
+    elif duration_value not in (None, ""):
+        values["duration_days"] = _parse_positive_int(duration_value, "Duration", 30, 730)
+    storage_value = data.get("storage_quota_gb", existing.get("storage_quota_gb", 0))
+    try:
+        storage_quota = int(storage_value or 0)
+    except (TypeError, ValueError):
+        raise ValueError("Storage quota must be a whole number of GB.") from None
+    if isinstance(storage_value, bool) or storage_quota < 0 or storage_quota > 2048:
+        raise ValueError("Storage quota must be between 0 and 2048 GB.")
+    values["storage_quota_gb"] = storage_quota
 
     status = data.get("status", existing.get("status", "proposed"))
     if not isinstance(status, str) or status.strip().lower() not in ALLOWED_PLAN_STATUSES:
@@ -167,7 +181,7 @@ def _validate_plan_values(data, *, creating, existing=None):
     plan_hub = str(values.get("hub", existing.get("hub", "")) or "").strip().lower()
     if (
         plan_hub == "community"
-        and values["interval"] in {"month", "year"}
+        and values["interval"] in {"month", "term", "year"}
         and amount > 0
         and values["status"] != "retired"
     ):
@@ -184,8 +198,8 @@ def _validate_plan_values(data, *, creating, existing=None):
         hub = values.get("hub", existing.get("hub", ""))
         if hub not in HUBS:
             raise ValueError("Only individual hub subscriptions can be published for checkout.")
-        if values["interval"] not in {"month", "year"}:
-            raise ValueError("Only monthly and yearly subscription plans can be published for checkout.")
+        if values["interval"] not in {"month", "term", "year"}:
+            raise ValueError("Only monthly, per-term and yearly subscription plans can be published for checkout.")
         if values["amount"] == "0.00":
             raise ValueError("A published subscription must have a positive price.")
         if amount != amount.to_integral_value():
@@ -520,4 +534,33 @@ def revenue_admin_update_plan(plan_code):
         "plan": get_plan(existing["code"]),
         "billing_enabled": published,
         "checkout_enabled": published,
+    }), 200
+
+
+
+@revenue_bp.get("/admin/ledger/journals")
+@require_authenticated
+@require_roles(*PLATFORM_ADMIN_ROLES)
+def revenue_admin_accounting_journals():
+    """List immutable, balanced journals created from verified payments."""
+    from backend.revenue.accounting import list_journals
+
+    try:
+        page = _parse_positive_int(request.args.get("page"), "page", 1)
+        per_page = _parse_positive_int(request.args.get("per_page"), "per_page", 25, 100)
+        hub = request.args.get("hub", "").strip().lower() or None
+        if hub and hub not in SUPPORTED_REVENUE_STREAMS:
+            return _error("Unsupported revenue hub.", 400, "unsupported_revenue_stream")
+        result = list_journals(page=page, per_page=per_page, hub=hub)
+    except ValueError as exc:
+        return _error(str(exc), 400, "invalid_ledger_query")
+    except Exception:
+        from flask import current_app
+        current_app.logger.exception("Failed to read accounting journals")
+        return _error("The accounting journal is temporarily unavailable.", 503, "accounting_ledger_unavailable")
+
+    return jsonify({
+        "success": True,
+        **result,
+        "accounting_note": "Posted journals are immutable and balanced. Subscription receipts debit M-PESA clearing and credit deferred subscription revenue; service-period revenue recognition is a separate accounting event.",
     }), 200

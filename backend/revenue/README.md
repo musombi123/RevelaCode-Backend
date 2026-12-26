@@ -18,8 +18,8 @@ Set these in the **RevelaCode-Backend** deployment environment, never in the fro
 | `MPESA_SHORTCODE` | Registered PayBill/Till shortcode |
 | `MPESA_PASSKEY` | STK Push passkey supplied for the shortcode |
 | `MPESA_CALLBACK_URL` | Public HTTPS URL ending in `/api/revenue/providers/payment-callback` (the route name intentionally avoids Safaricom-restricted callback URL keywords) |
-| `MPESA_TRANSACTION_TYPE` | Optional: `CustomerPayBillOnline` by default or `CustomerBuyGoodsOnline` |
-| `MPESA_PARTY_B` | Optional numeric destination shortcode/Till; defaults to `MPESA_SHORTCODE`. Set the registered Till here when using `CustomerBuyGoodsOnline`. |
+| `MPESA_TRANSACTION_TYPE` | Use `CustomerBuyGoodsOnline` for a Till or `CustomerPayBillOnline` for a PayBill. |
+| `MPESA_PARTY_B` | Numeric destination Till/PayBill. For the RevelaCode Till integration set this to `7587189` and use `CustomerBuyGoodsOnline`. Keep `MPESA_SHORTCODE` equal to the BusinessShortCode supplied for the Daraja STK credentials; do not blindly replace it with PartyB. |
 
 Use the exact values supplied by Safaricom for the registered Daraja application and shortcode. Do not use sandbox credentials with production mode or expose keys in the browser. The endpoint URL must be only the official base host (no API path, query, or fragment); the two endpoint path variables must match the paths listed above. The backend rejects missing or mismatched endpoint configuration before enabling checkout. A real payment can be collected once production credentials, callback reachability and the matching registered shortcode are configured.
 
@@ -47,6 +47,12 @@ RevelaAI consults the same RevelaCode backend for image generation, document ana
 
 Plans default to `proposed`; those are not approved public prices. A platform administrator must review and publish a monthly or yearly hub plan before it becomes eligible for checkout. The admin Revenue Center exposes the plan status and verified payment totals.
 
-This release does not claim that automatic renewals, payment refunds, advertising campaign fulfilment, marketplace seller settlement/commissions, or stored-value wallet funding are enabled. Monthly/yearly subscription checkout is the supported Daraja flow. These other revenue lines require their respective fulfillment, accounting and reconciliation contracts before charging customers.
+This release does not claim that automatic renewals, payment refunds, advertising campaign fulfilment, marketplace seller settlement/commissions, or stored-value wallet funding are enabled. Monthly, per-term and yearly subscription checkout are the supported Daraja billing intervals. These other revenue lines require their respective fulfillment, accounting and reconciliation contracts before charging customers.
+
+The finance-only accounting journal is available at `GET /api/revenue/admin/ledger/journals`. Each verified subscription payment creates an immutable balanced journal: debit M-PESA clearing (1100), credit deferred subscription revenue (2200). Revenue recognition as service is delivered is a separate accounting event; provider fees and settlement are not fabricated without provider statement data.
+
+RevelaAI storage preference endpoints are `GET /api/revenue/storage/me` and `PUT /api/revenue/storage/me` with `{"mode":"local"}`, `{"mode":"cloud"}`, or `{"mode":"hybrid"}`. Local mode is always available. Cloud/hybrid selection requires both an active AI subscription carrying a positive `storage_quota_gb` and a configured private object-storage provider. The current release reports quota entitlement separately from provider availability and keeps the effective mode local until the provider, credentials, malware scanning, and lifecycle policies are configured. These endpoints expose entitlement and preference only; they do not accept cloud uploads.
+
+The subscription catalogue supports `month`, `term`, and `year` intervals. Term plans carry a bounded `duration_days` value (1–180 days; default 120). Newly added prices remain `proposed` and cannot charge until an administrator explicitly publishes them.
 
 The general signed provider endpoint `POST /api/revenue/providers/verified-payment` is separately available to trusted adapters. It requires `REVENUE_PROVIDER_WEBHOOK_SECRET` (at least 32 characters) and a matching `X-Revenue-Signature: sha256=<HMAC-SHA256(raw request body)>`. Its caller must verify payment with the provider before signing the canonical event. Daraja's direct integration uses its own server-side status query.
