@@ -375,7 +375,7 @@ def register_jumuiya(app):
         [("owner_user_id", 1), ("farm_id", 1), ("group_id", 1), ("occurred_at", -1)],
         name="ix_shamba_veterinary_owner_farm_group_date",
     )
-    collection("jumuiya_shamba_crops").create_index(
+    collection("jumuiya_crops").create_index(
         [("owner_user_id", 1), ("farm_id", 1), ("plot_id", 1), ("created_at", -1)],
         name="ix_shamba_crops_owner_farm_plot_created",
     )
