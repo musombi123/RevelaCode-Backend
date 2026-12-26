@@ -122,9 +122,9 @@ PLANS = [
     },
     {
         "code": "elimu_small",
-        "name": "Elimu Small School",
+        "name": "Elimu Small School (Legacy)",
         "hub": "elimu",
-        "amount": "1500.00",
+        "amount": "499.00",
         "currency": "KES",
         "interval": "month",
         "status": "proposed",
@@ -135,9 +135,9 @@ PLANS = [
     },
     {
         "code": "elimu_standard",
-        "name": "Elimu Standard",
+        "name": "Elimu Standard (Legacy)",
         "hub": "elimu",
-        "amount": "2500.00",
+        "amount": "1499.00",
         "currency": "KES",
         "interval": "month",
         "status": "proposed",
@@ -148,9 +148,9 @@ PLANS = [
     },
     {
         "code": "elimu_advanced",
-        "name": "Elimu Advanced",
+        "name": "Elimu Advanced (Legacy)",
         "hub": "elimu",
-        "amount": "4000.00",
+        "amount": "2999.00",
         "currency": "KES",
         "interval": "month",
         "status": "proposed",
@@ -160,6 +160,25 @@ PLANS = [
         ],
     },
 
+
+    {
+        "code": "elimu_small_monthly", "name": "Elimu Small School — Monthly",
+        "hub": "elimu", "amount": "1500.00", "currency": "KES",
+        "interval": "month", "status": "proposed",
+        "features": ["School administration features", "Plan-specific staff access"],
+    },
+    {
+        "code": "elimu_standard_monthly", "name": "Elimu Growing School — Monthly",
+        "hub": "elimu", "amount": "2500.00", "currency": "KES",
+        "interval": "month", "status": "proposed",
+        "features": ["Expanded school administration", "Additional reporting capabilities"],
+    },
+    {
+        "code": "elimu_advanced_monthly", "name": "Elimu Established School — Monthly",
+        "hub": "elimu", "amount": "4000.00", "currency": "KES",
+        "interval": "month", "status": "proposed",
+        "features": ["Advanced school administration", "Expanded reporting and controls"],
+    },
     {
         "code": "elimu_small_term", "name": "Elimu Small School — Per Term",
         "hub": "elimu", "amount": "4500.00", "currency": "KES",
