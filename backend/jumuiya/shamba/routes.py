@@ -32,6 +32,7 @@ from backend.jumuiya.shamba import (
     schemas,
     services,
 )
+from backend.jumuiya.shamba.operations import shamba_operations_bp
 from backend.jumuiya.shamba.trust_routes import (
     shamba_trust_bp,
     require_farm_rights_review,
@@ -43,6 +44,7 @@ shamba_bp = Blueprint(
     __name__,
 )
 shamba_bp.register_blueprint(shamba_trust_bp)
+shamba_bp.register_blueprint(shamba_operations_bp)
 
 CROP_JOURNEY_BUCKET = "jumuiya_shamba_crop_media"
 CROP_JOURNEY_STAGES = {

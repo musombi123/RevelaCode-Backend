@@ -10,7 +10,6 @@ from pymongo import ReturnDocument
 from backend.jumuiya.core.database import collection
 from backend.jumuiya.core.errors import APIError
 from backend.jumuiya.core.audit import log_action
-from backend.jumuiya.biashara.intelligence.services.market_data_service import get_market_signals
 
 from backend.jumuiya.shamba.models import (
     farmer_document,
@@ -737,10 +736,21 @@ def create_crop(
             "farm_not_found",
         )
 
+    plot_id = str(payload.get("plot_id") or "").strip()
+    if plot_id:
+        plot = _collection("jumuiya_shamba_plots").find_one({
+            "_id": object_id(plot_id),
+            "owner_user_id": str(user_id),
+            "farm_id": str(farm_id),
+            "status": {"$nin": ["deleted", "archived"]},
+        })
+        if not plot:
+            raise APIError("Plot not found or unavailable in this farm.", 404, "plot_not_found")
+
     document = crop_document(
-        owner_user_id=str(user_id),
+        user_id=str(user_id),
         farm_id=str(farm_id),
-        **payload,
+        data=payload,
     )
 
     now = now_utc()
@@ -779,10 +789,21 @@ def update_crop(
         raise APIError("Farm not found.", 404, "farm_not_found")
 
     allowed = {
-        "name", "variety", "season", "area", "area_unit",
+        "name", "variety", "season", "area", "area_unit", "plot_id",
         "planting_date", "expected_harvest_date", "status", "notes",
+        "seed_source", "seed_quantity", "seed_unit", "planting_method",
+        "expected_yield", "expected_yield_unit", "lifecycle_stage",
     }
     update = {key: value for key, value in dict(payload or {}).items() if key in allowed}
+    if "plot_id" in update and update["plot_id"]:
+        plot = _collection("jumuiya_shamba_plots").find_one({
+            "_id": object_id(update["plot_id"]),
+            "owner_user_id": str(user_id),
+            "farm_id": str(farm_id),
+            "status": {"$nin": ["deleted", "archived"]},
+        })
+        if not plot:
+            raise APIError("Plot not found or unavailable in this farm.", 404, "plot_not_found")
     if not update:
         raise APIError("No valid crop fields were supplied.", 422, "empty_crop_update")
 
@@ -1140,6 +1161,11 @@ def get_market(
             404,
             "farm_not_found",
         )
+
+    # Market intelligence is an optional integration for this request.
+    # Keep it lazy so core Shamba services (including offline sync and
+    # plot/crop operations) do not import the HTTP market-data stack.
+    from backend.jumuiya.biashara.intelligence.services.market_data_service import get_market_signals
 
     # Shamba uses the shared Kenya Agricultural Market Information
     # System (KAMIS) feed. Farmer marketplace listings are not

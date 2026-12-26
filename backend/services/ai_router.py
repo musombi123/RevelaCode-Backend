@@ -8,7 +8,6 @@ from __future__ import annotations
 import json
 import os
 
-import requests
 
 DEFAULT_REVELAAI_URL = "https://revelaai.onrender.com/ai"
 REVELA_AI_URL = (
@@ -19,6 +18,14 @@ REVELA_AI_URL = (
 
 def ask_ai(prompt, domain=None, context=None):
     """Ask the existing RevelaAI /ai route using its native request contract."""
+    try:
+        import requests
+    except ImportError:
+        return {
+            "message": "RevelaAI HTTP support is unavailable in this environment.",
+            "fallback": True,
+        }
+
     prompt_text = str(prompt or "").strip()
     if not prompt_text:
         return {

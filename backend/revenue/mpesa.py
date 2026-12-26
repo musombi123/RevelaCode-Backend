@@ -19,7 +19,16 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from urllib.parse import urlsplit
 
-import requests
+
+class _LazyRequests:
+    """Expose requests lazily while retaining a patchable module attribute."""
+    def __getattr__(self, name):
+        import requests as requests_module
+        return getattr(requests_module, name)
+
+
+requests = _LazyRequests()
+
 from bson import ObjectId
 from bson.errors import InvalidId
 from flask import current_app, jsonify, request

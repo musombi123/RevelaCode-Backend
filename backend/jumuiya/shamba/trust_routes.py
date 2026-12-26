@@ -17,11 +17,9 @@ from functools import wraps
 from datetime import datetime, timezone
 from typing import Any
 
-import requests
 from bson import ObjectId
 from bson.errors import InvalidId
 from flask import Blueprint, request
-from PIL import Image, ImageFilter, ImageOps, ImageStat, UnidentifiedImageError
 
 from backend.jumuiya.core.database import collection
 from backend.jumuiya.core.errors import APIError
@@ -203,6 +201,9 @@ def _admin_roles(f):
 
 
 def _photo_preflight(raw: bytes) -> tuple[dict, bytes, str]:
+    # Pillow is needed only for soil-photo processing, not trust checks or farm operations.
+    from PIL import Image, ImageFilter, ImageOps, ImageStat, UnidentifiedImageError
+
     try:
         candidate = Image.open(io.BytesIO(raw))
         candidate.verify()
@@ -317,6 +318,10 @@ def _call_revelaai(raw: bytes, mime: str, preflight: dict, observations: str, fa
 
     vision_url = os.getenv("REVELA_AI_VISION_URL", "").strip()
     if vision_url:
+        # The optional vision integration is the only path that needs requests.
+        # Keep importing Shamba trust/verification routes independent of this HTTP client.
+        import requests
+
         payload = {
             "prompt": prompt,
             "domain": "shamba_soil_surface_screening",
