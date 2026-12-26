@@ -35,6 +35,7 @@ from gridfs import GridFSBucket
 from werkzeug.utils import secure_filename
 
 from backend.jumuiya.shamba.weather_service import get_farm_weather
+from backend.jumuiya.shamba.media_validation import validate_shamba_media_signature
 
 from backend.jumuiya.shamba import (
     schemas,
@@ -578,10 +579,11 @@ def upload_shamba_record_media(farm_id, entity_type, entity_id):
                 raise
             except (UnidentifiedImageError, OSError, ValueError):
                 raise APIError("The uploaded image is invalid.", 422, "invalid_image_file")
-        else:
-            with open(temp_path, "rb") as source:
-                if source.read(5) != b"%PDF-":
-                    raise APIError("The selected file is not a valid PDF document.", 422, "invalid_pdf_file")
+        elif kind in {"video", "document"}:
+            if not validate_shamba_media_signature(temp_path, extension, kind):
+                if kind == "video":
+                    raise APIError("The uploaded video content does not match its file extension.", 422, "invalid_video_file")
+                raise APIError("The selected file is not a valid PDF document.", 422, "invalid_pdf_file")
         cloud_result = uploader.upload(
             temp_path, resource_type=resource_type, folder="revelacode/shamba",
             public_id=uuid4().hex, overwrite=False, unique_filename=False, use_filename=False,
