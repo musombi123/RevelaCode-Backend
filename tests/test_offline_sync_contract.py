@@ -115,6 +115,32 @@ class OfflineSyncContractTests(unittest.TestCase):
             {"entry_type": "expense", "amount": 250, "category": "feed"},
         )
 
+    def test_shamba_individual_animal_append_uses_group_scoped_service(self):
+        event = _normalise_item(self.event(
+            module="shamba",
+            entity="livestock_animal",
+            operation="append",
+            record={"farm_id": "farm-01", "group_id": "group-01", "animal_tag": "cow-001"},
+            business_id="",
+        ), "device-01")
+        with patch.object(operations, "create_livestock_animal_record", return_value={"id": "animal-01"}) as create_animal:
+            result = _apply_event("owner-01", event)
+        self.assertEqual(result, {"id": "animal-01"})
+        create_animal.assert_called_once_with(
+            "owner-01", "farm-01", "group-01", {"farm_id": "farm-01", "group_id": "group-01", "animal_tag": "cow-001"},
+        )
+
+    def test_shamba_individual_animal_requires_group_reference(self):
+        event = _normalise_item(self.event(
+            module="shamba",
+            entity="livestock_animal",
+            operation="append",
+            record={"farm_id": "farm-01", "animal_tag": "cow-001"},
+            business_id="",
+        ), "device-01")
+        with self.assertRaisesRegex(OfflineSyncValidationError, "group_id is required"):
+            _apply_event("owner-01", event)
+
     def test_shamba_livestock_production_requires_group_reference(self):
         event = _normalise_item(self.event(
             module="shamba",
