@@ -57,7 +57,7 @@ def _text(data, key, required=False, limit=180):
     return value
 
 
-def _number(data, key, required=False, minimum=0):
+def _number(data, key, required=False, minimum=0, maximum=None):
     value = data.get(key)
     if value in (None, "") and not required:
         return None
@@ -65,8 +65,10 @@ def _number(data, key, required=False, minimum=0):
         number = float(value)
     except (TypeError, ValueError):
         raise APIError(f"{key} must be numeric.", 422, "validation_error")
-    if number < minimum:
+    if minimum is not None and number < minimum:
         raise APIError(f"{key} must be at least {minimum}.", 422, "validation_error")
+    if maximum is not None and number > maximum:
+        raise APIError(f"{key} must be at most {maximum}.", 422, "validation_error")
     return number
 
 
@@ -115,7 +117,8 @@ def create_plot(farm_id):
         "code": _text(data, "code", False, 40), "area": area, "area_unit": unit,
         "soil_type": _text(data, "soil_type", False, 80),
         "water_source": _text(data, "water_source", False, 100),
-        "latitude": _number(data, "latitude"), "longitude": _number(data, "longitude"),
+        "latitude": _number(data, "latitude", minimum=-90, maximum=90),
+        "longitude": _number(data, "longitude", minimum=-180, maximum=180),
         "notes": _text(data, "notes", False, 1000), "status": "active",
         "created_at": now, "updated_at": now,
     }
