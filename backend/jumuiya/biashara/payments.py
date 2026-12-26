@@ -34,7 +34,7 @@ PAYMENT_INDEX = "jumuiya_biashara_mpesa_checkout_index"
 INTENTS = "jumuiya_biashara_payment_intents"
 INVOICES = "jumuiya_biashara_invoices"
 ALLOCATIONS = "jumuiya_biashara_payment_allocations"
-CALLBACK_PATH = "/api/jumuiya/biashara/payments/mpesa/callback"
+CALLBACK_PATH = "/api/jumuiya/biashara/payments/settlement-notice"
 PENDING_STATES = {
     "initiating", "pending", "submission_unknown", "awaiting_verification",
     "receipt_conflict", "allocation_pending", "allocation_conflict",
@@ -470,7 +470,7 @@ def start_invoice_stk_push(invoice_id):
     return created(_serialize(intent), "STK Push submitted. Payment remains pending until provider reconciliation confirms it.")
 
 
-@payments_bp.post("/payments/mpesa/callback")
+@payments_bp.post("/payments/settlement-notice")
 def receive_biashara_mpesa_callback():
     payload = request.get_json(silent=True)
     callback = payload.get("Body", {}).get("stkCallback", {}) if isinstance(payload, dict) else {}
