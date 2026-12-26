@@ -262,7 +262,7 @@ def _is_paid_community_subscription(plan):
     """Community membership and hub access must never have a subscription fee."""
     if str(plan.get("hub") or "").strip().lower() != "community":
         return False
-    if str(plan.get("interval") or "").strip().lower() not in {"month", "year"}:
+    if str(plan.get("interval") or "").strip().lower() not in {"month", "term", "year"}:
         return False
     try:
         from decimal import Decimal, InvalidOperation
