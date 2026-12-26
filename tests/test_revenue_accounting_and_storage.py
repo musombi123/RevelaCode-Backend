@@ -140,3 +140,38 @@ def test_plan_admin_accepts_term_interval_without_publishing(monkeypatch):
     assert values["interval"] == "term"
     assert values["duration_days"] == 120
     assert values["status"] == "proposed"
+
+
+
+def test_storage_snapshot_defaults_to_local_and_exposes_active_plan_quota(monkeypatch):
+    active = {
+        "plan_code": "ai_plus",
+        "plan_snapshot": {"storage_quota_gb": 10},
+        "ends_at": None,
+    }
+    monkeypatch.setattr(subscriptions, "_active_subscription", lambda *args, **kwargs: active)
+    monkeypatch.setattr(subscriptions, "collection", lambda name: SimpleNamespace(find_one=lambda query: None))
+
+    snapshot = subscriptions._storage_snapshot("customer-1")
+
+    assert snapshot["mode"] == "local"
+    assert snapshot["local_storage_available"] is True
+    assert snapshot["cloud_storage_available"] is True
+    assert snapshot["cloud_quota_gb"] == 10
+    assert snapshot["provider_configured"] is False
+
+
+def test_storage_snapshot_does_not_enable_cloud_without_quota(monkeypatch):
+    active = {
+        "plan_code": "legacy_ai_plan",
+        "plan_snapshot": {"storage_quota_gb": 0},
+        "ends_at": None,
+    }
+    monkeypatch.setattr(subscriptions, "_active_subscription", lambda *args, **kwargs: active)
+    monkeypatch.setattr(subscriptions, "collection", lambda name: SimpleNamespace(find_one=lambda query: {"mode": "cloud"}))
+
+    snapshot = subscriptions._storage_snapshot("customer-1")
+
+    assert snapshot["mode"] == "local"
+    assert snapshot["cloud_storage_available"] is False
+    assert snapshot["cloud_quota_gb"] == 0
