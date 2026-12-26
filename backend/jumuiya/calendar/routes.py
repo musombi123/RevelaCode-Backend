@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone, timedelta
+import logging
 from bson import ObjectId
 from bson.errors import InvalidId
 from flask import Blueprint, request
@@ -12,6 +13,7 @@ from backend.jumuiya.core.responses import ok
 from backend.jumuiya.notifications.services import notify
 
 calendar_bp = Blueprint("jumuiya_calendar", __name__)
+logger = logging.getLogger(__name__)
 
 CATEGORIES = {"personal", "faith", "education", "biashara", "shamba", "community", "other"}
 REMINDER_OPTIONS = {0, 5, 10, 15, 30, 60, 1440}
@@ -121,12 +123,19 @@ def _dispatch_due_reminders(user_id):
         if reminder_at > now:
             continue
         event_id = str(event.get("_id") or "")
-        notify(user_id, {
-            "title": "Upcoming: " + str(event.get("title") or "Calendar event"),
-            "message": "Your event starts at " + event["start_at"].astimezone(timezone.utc).isoformat().replace("+00:00", "Z") + ".",
-            "type": "calendar_reminder",
-            "data": {"calendar_event_id": event_id, "category": event.get("category", "personal")},
-        })
+        try:
+            notify(user_id, {
+                "title": "Upcoming: " + str(event.get("title") or "Calendar event"),
+                "message": "Your event starts at " + event["start_at"].astimezone(timezone.utc).isoformat().replace("+00:00", "Z") + ".",
+                "type": "calendar_reminder",
+                "data": {"calendar_event_id": event_id, "category": event.get("category", "personal")},
+            })
+        except Exception:
+            # Calendar reads must remain available when the notification store is
+            # temporarily unavailable. Leave the reminder unmarked so it can retry.
+            logger.exception("Unable to dispatch calendar reminder for event %s", event_id)
+            continue
+
         collection("jumuiya_calendar_events").update_one(
             {"_id": event["_id"], "user_id": str(user_id), "reminder_sent_at": {"$exists": False}},
             {"$set": {"reminder_sent_at": now}},
