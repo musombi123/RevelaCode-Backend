@@ -203,7 +203,8 @@ def _usage_snapshot(user_id, entitlement):
 @require_authenticated
 def storage_list_files():
     user_id = _owner()
-    entitlement = _entitlement(user_id, require_cloud_mode=False)
+    _configure_cloudinary()
+    entitlement = _storage_snapshot(user_id)
     _ensure_indexes()
     rows = collection(FILES_COLLECTION).find({"user_id": user_id}).sort("created_at", DESCENDING).limit(200)
     files = [_public_file(row) for row in rows]
@@ -246,8 +247,8 @@ def storage_upload_file():
             raise APIError("The selected file is empty.", 422, "empty_storage_file")
 
         kind, resource_type, file_format, mime_type = _validate_file(temp_path, filename)
+        _reserve_quota(user_id, total_bytes, entitlement["cloud_quota_bytes"])
         reserved_bytes = total_bytes
-        _reserve_quota(user_id, reserved_bytes, entitlement["cloud_quota_bytes"])
 
         user_folder = hashlib.sha256(user_id.encode("utf-8")).hexdigest()[:24]
         public_id = "revelacode/private-storage/" + user_folder + "/" + uuid4().hex
@@ -268,8 +269,9 @@ def storage_upload_file():
         actual_size = int(result.get("bytes") or total_bytes)
         if actual_size != reserved_bytes:
             _release_quota(user_id, reserved_bytes)
+            reserved_bytes = 0
+            _reserve_quota(user_id, actual_size, entitlement["cloud_quota_bytes"])
             reserved_bytes = actual_size
-            _reserve_quota(user_id, reserved_bytes, entitlement["cloud_quota_bytes"])
 
         document = {
             "user_id": user_id,
@@ -279,12 +281,13 @@ def storage_upload_file():
             "format": str(result.get("format") or file_format).lower(),
             "size_bytes": actual_size,
             "provider": "cloudinary",
-            "asset_id": str(result.get("asset_id") or ""),
             "public_id": cloud_public_id,
             "resource_type": resource_type,
             "delivery_type": "authenticated",
             "created_at": _now(),
         }
+        if result.get("asset_id"):
+            document["asset_id"] = str(result["asset_id"])
         inserted = collection(FILES_COLLECTION).insert_one(document)
         document["_id"] = inserted.inserted_id
         return jsonify({
@@ -323,7 +326,6 @@ def storage_upload_file():
 @require_authenticated
 def storage_download_file(file_id):
     user_id = _owner()
-    entitlement = _entitlement(user_id, require_cloud_mode=False)
     _configure_cloudinary()
     try:
         object_id = ObjectId(file_id)
@@ -353,7 +355,6 @@ def storage_download_file(file_id):
 @require_authenticated
 def storage_delete_file(file_id):
     user_id = _owner()
-    _entitlement(user_id, require_cloud_mode=False)
     _configure_cloudinary()
     try:
         object_id = ObjectId(file_id)
