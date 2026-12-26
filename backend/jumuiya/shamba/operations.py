@@ -1001,3 +1001,59 @@ def list_crop_lifecycle(farm_id, crop_id):
 @require_authenticated
 def add_crop_lifecycle(farm_id, crop_id):
     return created(record_crop_lifecycle(str(current_user_id()), farm_id, crop_id, _body()), "Crop lifecycle stage recorded.")
+
+
+REPRODUCTION_EVENT_TYPES = {"heat_detected", "mating", "pregnancy_check", "pregnancy_confirmed", "pregnancy_negative", "expected_delivery", "birth", "miscarriage", "stillbirth", "reproductive_treatment", "postpartum_check"}
+
+def create_animal_reproduction_record(user_id, farm_id, group_id, data):
+    _farm(user_id, farm_id)
+    group = _owned_livestock(user_id, farm_id, group_id)
+    event_type = _text(data, "event_type", True, 40).lower()
+    if event_type not in REPRODUCTION_EVENT_TYPES:
+        raise APIError("Choose a supported reproductive event.", 422, "reproduction_event_invalid")
+    animal = _owned_animal(user_id, farm_id, _text(data, "animal_id", True, 80))
+    if str(animal.get("group_id")) != str(group_id):
+        raise APIError("The animal does not belong to this livestock group.", 422, "animal_group_mismatch")
+    if animal.get("sex") == "male" and event_type in {"heat_detected", "pregnancy_check", "pregnancy_confirmed", "pregnancy_negative", "birth", "miscarriage", "stillbirth", "postpartum_check"}:
+        raise APIError("This reproductive event requires a female animal.", 422, "reproduction_sex_mismatch")
+    partner_id = _text(data, "partner_animal_id", False, 80)
+    partner = _owned_animal(user_id, farm_id, partner_id) if partner_id else None
+    occurred_at = _parse_when(data.get("occurred_at"), "occurred_at", True)
+    expected = _parse_when(data.get("expected_delivery_at"), "expected_delivery_at")
+    if event_type == "pregnancy_confirmed" and expected is None:
+        raise APIError("Expected delivery date is required.", 422, "expected_delivery_required")
+    now = _now()
+    record = {"owner_user_id": str(user_id), "farm_id": str(farm_id), "group_id": str(group_id), "animal_id": str(animal["_id"]), "animal_tag": animal.get("animal_tag"), "partner_animal_id": str(partner["_id"]) if partner else None, "partner_animal_tag": partner.get("animal_tag") if partner else _text(data, "partner_tag", False, 80), "event_type": event_type, "occurred_at": occurred_at, "expected_delivery_at": expected, "confirmation_method": _text(data, "confirmation_method", False, 80), "result": _text(data, "result", False, 300), "provider": _text(data, "provider", False, 160), "cost": _number(data, "cost"), "notes": _text(data, "notes", False, 1200), "offspring": [], "created_at": now, "updated_at": now}
+    if event_type == "birth":
+        children = data.get("offspring")
+        if not isinstance(children, list) or not 1 <= len(children) <= 20:
+            raise APIError("Birth requires 1 to 20 offspring entries.", 422, "offspring_required")
+        for child in children:
+            if not isinstance(child, dict):
+                raise APIError("Offspring entries must be objects.", 422, "offspring_invalid")
+            sex = str(child.get("sex") or "unknown").lower()
+            if sex not in {"female", "male", "unknown"}:
+                raise APIError("Invalid offspring sex.", 422, "offspring_sex_invalid")
+            tag = str(child.get("animal_tag") or ("AN-" + str(ObjectId()))).upper()
+            if collection(ANIMALS).find_one({"owner_user_id": str(user_id), "farm_id": str(farm_id), "animal_tag": tag, "status": {"$ne": "deleted"}}):
+                raise APIError("Offspring tag already exists.", 409, "animal_tag_exists")
+            child_doc = {"owner_user_id": str(user_id), "farm_id": str(farm_id), "group_id": str(group_id), "animal_tag": tag, "name": str(child.get("name") or "")[:100], "species": animal.get("species") or group.get("category"), "breed": animal.get("breed") or group.get("breed") or "", "sex": sex, "birth_date": occurred_at.date().isoformat(), "source": "born_on_farm", "weight_kg": _number(child, "weight_kg", False, 0.001), "mother_animal_id": str(animal["_id"]), "mother_tag": animal.get("animal_tag"), "father_animal_id": str(partner["_id"]) if partner else None, "father_tag": partner.get("animal_tag") if partner else record["partner_animal_tag"], "photo_urls": [], "attachments": [], "marketplace": {"visibility": "private"}, "status": "active", "created_at": now, "updated_at": now}
+            inserted = collection(ANIMALS).insert_one(child_doc)
+            record["offspring"].append({"animal_id": str(inserted.inserted_id), "animal_tag": tag, "sex": sex})
+        collection(LIVESTOCK).update_one({"_id": group["_id"]}, {"$inc": {"individual_count": len(children), "count": len(children)}, "$set": {"updated_at": now}})
+    result = collection(REPRODUCTION).insert_one(record)
+    record["_id"] = result.inserted_id
+    return services.serialise(record)
+
+@shamba_operations_bp.get("/farms/<farm_id>/livestock/<group_id>/reproduction")
+@require_authenticated
+def list_animal_reproduction(farm_id, group_id):
+    user_id = str(current_user_id())
+    _farm(user_id, farm_id)
+    _owned_livestock(user_id, farm_id, group_id)
+    return ok(services.serialise_many(list(collection(REPRODUCTION).find({"owner_user_id": user_id, "farm_id": str(farm_id), "group_id": str(group_id)}).sort("occurred_at", -1).limit(1000))))
+
+@shamba_operations_bp.post("/farms/<farm_id>/livestock/<group_id>/reproduction")
+@require_authenticated
+def add_animal_reproduction(farm_id, group_id):
+    return created(create_animal_reproduction_record(str(current_user_id()), farm_id, group_id, _body()), "Reproductive event recorded.")
