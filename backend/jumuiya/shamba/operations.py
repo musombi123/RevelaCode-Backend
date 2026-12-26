@@ -436,7 +436,11 @@ def create_livestock_animal_record(user_id, farm_id, group_id, data):
         "description": _text(data, "description", False, 1200),
         "photo_urls": _validated_media_urls(data.get("photo_urls")),
         "attachments": _validated_attachments(data.get("attachments")),
-        "marketplace": {"visibility": _text(data.get("marketplace", {}) if isinstance(data.get("marketplace"), dict) else {}, "visibility") or "private"},
+        "marketplace": {
+            "visibility": "private", "farmer_approved": False,
+            "contact_name": "", "contact_phone": "", "availability": "",
+            "asking_price": None, "currency": "KES", "approved_at": None,
+        },
         "status": "active", "created_at": now, "updated_at": now,
     }
     if document["marketplace"]["visibility"] not in {"private", "farm", "market"}:
