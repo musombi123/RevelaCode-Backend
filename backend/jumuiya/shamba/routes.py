@@ -1,6 +1,14 @@
 from __future__ import annotations
 
 from io import BytesIO
+import os
+import tempfile
+from pathlib import Path
+from uuid import uuid4
+
+import cloudinary
+from cloudinary import uploader
+from PIL import Image, UnidentifiedImageError
 from datetime import datetime, timezone
 
 from bson import ObjectId
@@ -463,25 +471,30 @@ def get_farmer():
 
 
 
-# Farm-owned media for crop, livestock-group and individual-animal records.
-SHAMBA_RECORD_MEDIA_BUCKET = "jumuiya_shamba_record_media"
-SHAMBA_RECORD_MEDIA_MAX_BYTES = 10 * 1024 * 1024
-SHAMBA_RECORD_MEDIA_TYPES = {
-    ".jpg": ("image/jpeg", b"\\xff\\xd8\\xff"),
-    ".jpeg": ("image/jpeg", b"\\xff\\xd8\\xff"),
-    ".png": ("image/png", b"\\x89PNG\\r\\n\\x1a\\n"),
-    ".webp": ("image/webp", b"RIFF"),
-    ".pdf": ("application/pdf", b"%PDF"),
-}
+# Farm-owned media uses the same Cloudinary object-storage pipeline as Community Hub.
+SHAMBA_RECORD_MEDIA_COLLECTION = "jumuiya_shamba_record_media"
+SHAMBA_RECORD_MEDIA_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
+SHAMBA_RECORD_MEDIA_DOCUMENT_EXTENSIONS = {".pdf"}
+SHAMBA_RECORD_MEDIA_MAX_BYTES = 25 * 1024 * 1024
+
+
+def _configure_shamba_cloudinary():
+    cloudinary_url = os.getenv("CLOUDINARY_URL", "").strip()
+    if cloudinary_url:
+        cloudinary.config(secure=True)
+        return
+    cloud_name = os.getenv("CLOUDINARY_CLOUD_NAME", "").strip()
+    api_key = os.getenv("CLOUDINARY_API_KEY", "").strip()
+    api_secret = os.getenv("CLOUDINARY_API_SECRET", "").strip()
+    if not all((cloud_name, api_key, api_secret)):
+        raise APIError("Shamba media storage is not configured. Configure the existing Community Cloudinary credentials.", 503, "media_storage_not_configured")
+    cloudinary.config(cloud_name=cloud_name, api_key=api_key, api_secret=api_secret, secure=True)
 
 
 def _shamba_media_target(user_id, farm_id, entity_type, entity_id):
     if entity_type == "crop":
         return _journey_crop_or_404(user_id, farm_id, entity_id)
-    collection_name = {
-        "animal": "jumuiya_shamba_animals",
-        "livestock": "jumuiya_shamba_livestock",
-    }.get(entity_type)
+    collection_name = {"animal": "jumuiya_shamba_animals", "livestock": "jumuiya_shamba_livestock"}.get(entity_type)
     if not collection_name:
         raise APIError("Media target must be a crop, animal or livestock group.", 422, "shamba_media_target_invalid")
     try:
@@ -497,39 +510,109 @@ def _shamba_media_target(user_id, farm_id, entity_type, entity_id):
     return target
 
 
+def _shamba_media_response(document):
+    return {
+        "file_id": str(document["_id"]),
+        "filename": document.get("file_name", "Farm attachment"),
+        "content_type": document.get("mime_type", ""),
+        "media_kind": document.get("kind", "image"),
+        "size": int(document.get("size_bytes", 0) or 0),
+        "url": document.get("secure_url", ""),
+        "visibility": "private",
+        "uploaded_at": document.get("created_at").isoformat() if isinstance(document.get("created_at"), datetime) else None,
+    }
+
+
 @shamba_bp.post("/operations/farms/<farm_id>/media/<entity_type>/<entity_id>")
 @require_authenticated
 @require_farm_rights_review
 def upload_shamba_record_media(farm_id, entity_type, entity_id):
     user_id = str(current_user_id())
     _shamba_media_target(user_id, farm_id, entity_type, entity_id)
-    uploaded = request.files.get("file")
-    if not uploaded or not uploaded.filename:
+    upload = request.files.get("file")
+    if not upload or not upload.filename:
         raise APIError("Choose a photo or supporting document.", 400, "shamba_media_file_required")
-    filename = secure_filename(uploaded.filename)
-    extension = "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
-    allowed = SHAMBA_RECORD_MEDIA_TYPES.get(extension)
-    if not allowed:
-        raise APIError("Use JPG, PNG, WebP or PDF files.", 415, "shamba_media_type_invalid")
-    content = uploaded.stream.read(SHAMBA_RECORD_MEDIA_MAX_BYTES + 1)
-    if not content or len(content) > SHAMBA_RECORD_MEDIA_MAX_BYTES:
-        raise APIError("Files must be between 1 byte and 10 MB.", 413, "shamba_media_size_invalid")
-    content_type, signature = allowed
-    if not content.startswith(signature):
-        raise APIError("File content does not match its extension.", 415, "shamba_media_content_invalid")
-    media_kind = "photo" if content_type.startswith("image/") else "document"
-    file_id = GridFSBucket(get_db(), bucket_name=SHAMBA_RECORD_MEDIA_BUCKET).upload_from_stream(
-        filename, BytesIO(content), metadata={
-            "owner_user_id": user_id, "farm_id": str(farm_id),
+    file_name = Path(upload.filename.replace("\\", "/")).name[:180]
+    extension = Path(file_name).suffix.lower()
+    if extension in SHAMBA_RECORD_MEDIA_IMAGE_EXTENSIONS:
+        kind, resource_type = "image", "image"
+        max_bytes = 12 * 1024 * 1024
+    elif extension in SHAMBA_RECORD_MEDIA_DOCUMENT_EXTENSIONS:
+        kind, resource_type = "document", "raw"
+        max_bytes = 25 * 1024 * 1024
+    else:
+        raise APIError("Supported Shamba files are JPG, PNG, WebP, GIF and PDF.", 422, "unsupported_media_type")
+    if request.content_length and request.content_length > max_bytes + 1024 * 1024:
+        raise APIError("The uploaded file is too large.", 413, "media_file_too_large")
+    _configure_shamba_cloudinary()
+    temp_path = None
+    cloud_public_id = None
+    try:
+        with tempfile.NamedTemporaryFile(prefix="shamba-media-", suffix=extension, delete=False) as temporary:
+            temp_path = temporary.name
+            total_bytes = 0
+            while True:
+                chunk = upload.stream.read(1024 * 1024)
+                if not chunk:
+                    break
+                total_bytes += len(chunk)
+                if total_bytes > max_bytes:
+                    raise APIError("The uploaded file exceeds the allowed size.", 413, "media_file_too_large")
+                temporary.write(chunk)
+        if not total_bytes:
+            raise APIError("The uploaded file is empty.", 422, "empty_media_file")
+        if kind == "image":
+            try:
+                with Image.open(temp_path) as image:
+                    detected = str(image.format or "").upper()
+                    permitted = {"JPEG": {".jpg", ".jpeg"}, "PNG": {".png"}, "WEBP": {".webp"}, "GIF": {".gif"}}
+                    if extension not in permitted.get(detected, set()):
+                        raise APIError("Image content does not match its file extension.", 422, "invalid_image_format")
+                    image.verify()
+            except APIError:
+                raise
+            except (UnidentifiedImageError, OSError, ValueError):
+                raise APIError("The uploaded image is invalid.", 422, "invalid_image_file")
+        else:
+            with open(temp_path, "rb") as source:
+                if source.read(5) != b"%PDF-":
+                    raise APIError("The selected file is not a valid PDF document.", 422, "invalid_pdf_file")
+        cloud_result = uploader.upload(
+            temp_path, resource_type=resource_type, folder="revelacode/shamba",
+            public_id=uuid4().hex, overwrite=False, unique_filename=False, use_filename=False,
+        )
+        secure_url = str(cloud_result.get("secure_url") or "")
+        cloud_public_id = cloud_result.get("public_id")
+        if not secure_url.startswith("https://") or not cloud_public_id:
+            raise APIError("The media provider returned an invalid upload result.", 502, "media_storage_invalid_response")
+        document = {
+            "uploaded_by_user_id": user_id, "farm_id": str(farm_id),
             "entity_type": entity_type, "entity_id": str(entity_id),
-            "purpose": "shamba_record_media", "media_kind": media_kind,
-            "content_type": content_type, "visibility": "private",
-        },
-    )
-    return created({
-        "file_id": str(file_id), "filename": filename, "content_type": content_type,
-        "media_kind": media_kind, "size": len(content), "visibility": "private",
-    }, "Farm record attachment uploaded privately.")
+            "file_name": file_name, "kind": kind, "mime_type": str(upload.mimetype or ""),
+            "format": str(cloud_result.get("format") or extension.lstrip(".")),
+            "size_bytes": int(cloud_result.get("bytes") or total_bytes),
+            "secure_url": secure_url, "public_id": cloud_public_id,
+            "resource_type": resource_type, "visibility": "private",
+            "created_at": datetime.now(timezone.utc),
+        }
+        inserted = collection(SHAMBA_RECORD_MEDIA_COLLECTION).insert_one(document)
+        document["_id"] = inserted.inserted_id
+        return created(_shamba_media_response(document), "Farm record attachment uploaded to private Shamba media storage.")
+    except APIError:
+        raise
+    except Exception as exc:
+        if cloud_public_id:
+            try:
+                uploader.destroy(cloud_public_id, resource_type=resource_type, invalidate=True)
+            except Exception:
+                pass
+        raise APIError("Shamba media upload failed. Check Cloudinary configuration and try again.", 502, "media_upload_failed") from exc
+    finally:
+        if temp_path:
+            try:
+                os.unlink(temp_path)
+            except OSError:
+                pass
 
 
 @shamba_bp.get("/operations/farms/<farm_id>/media/<entity_type>/<entity_id>")
@@ -538,19 +621,11 @@ def upload_shamba_record_media(farm_id, entity_type, entity_id):
 def list_shamba_record_media(farm_id, entity_type, entity_id):
     user_id = str(current_user_id())
     _shamba_media_target(user_id, farm_id, entity_type, entity_id)
-    files = get_db()[f"{SHAMBA_RECORD_MEDIA_BUCKET}.files"]
-    items = list(files.find({
-        "metadata.owner_user_id": user_id, "metadata.farm_id": str(farm_id),
-        "metadata.entity_type": entity_type, "metadata.entity_id": str(entity_id),
-        "metadata.purpose": "shamba_record_media",
-    }).sort("uploadDate", -1).limit(40))
-    return ok([{
-        "file_id": str(item["_id"]), "filename": item.get("filename", ""),
-        "content_type": (item.get("metadata") or {}).get("content_type", ""),
-        "media_kind": (item.get("metadata") or {}).get("media_kind", "document"),
-        "size": item.get("length", 0), "uploaded_at": item.get("uploadDate"),
-        "visibility": "private",
-    } for item in items])
+    items = list(collection(SHAMBA_RECORD_MEDIA_COLLECTION).find({
+        "uploaded_by_user_id": user_id, "farm_id": str(farm_id),
+        "entity_type": entity_type, "entity_id": str(entity_id),
+    }).sort("created_at", -1).limit(40))
+    return ok([_shamba_media_response(item) for item in items])
 
 
 @shamba_bp.get("/operations/farms/<farm_id>/media/<file_id>")
@@ -559,29 +634,16 @@ def list_shamba_record_media(farm_id, entity_type, entity_id):
 def download_shamba_record_media(farm_id, file_id):
     user_id = str(current_user_id())
     try:
-        target_id = ObjectId(str(file_id))
+        media_id = ObjectId(str(file_id))
     except (InvalidId, TypeError, ValueError):
         raise APIError("Invalid attachment identifier.", 400, "shamba_media_id_invalid")
-    metadata = get_db()[f"{SHAMBA_RECORD_MEDIA_BUCKET}.files"].find_one({
-        "_id": target_id, "metadata.owner_user_id": user_id,
-        "metadata.farm_id": str(farm_id), "metadata.purpose": "shamba_record_media",
+    item = collection(SHAMBA_RECORD_MEDIA_COLLECTION).find_one({
+        "_id": media_id, "uploaded_by_user_id": user_id,
+        "farm_id": str(farm_id),
     })
-    if not metadata:
+    if not item:
         raise APIError("Attachment not found in this farm.", 404, "shamba_media_not_found")
-    stream = GridFSBucket(get_db(), bucket_name=SHAMBA_RECORD_MEDIA_BUCKET).open_download_stream(target_id)
-    content_type = (metadata.get("metadata") or {}).get("content_type") or "application/octet-stream"
-    return send_file(BytesIO(stream.read()), mimetype=content_type, as_attachment=False,
-                     download_name=secure_filename(metadata.get("filename") or "farm-attachment"), max_age=0)
-
-
-FARMER_EVIDENCE_BUCKET = "jumuiya_shamba_farmer_evidence"
-FARMER_EVIDENCE_MAX_BYTES = 8 * 1024 * 1024
-FARMER_EVIDENCE_TYPES = {
-    ".jpg": ("image/jpeg", b"\xff\xd8\xff"),
-    ".jpeg": ("image/jpeg", b"\xff\xd8\xff"),
-    ".png": ("image/png", b"\x89PNG\r\n\x1a\n"),
-    ".pdf": ("application/pdf", b"%PDF"),
-}
+    return ok(_shamba_media_response(item))
 
 
 @shamba_bp.post("/farmer/evidence")
