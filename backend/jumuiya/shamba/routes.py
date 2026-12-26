@@ -706,6 +706,7 @@ def share_shamba_media_to_community(farm_id, file_id):
             "category": "agriculture",
             "tags": ["Shamba", "Agriculture"],
             "visibility": "public",
+            "source": {"hub": "shamba", "entity_type": "farm", "entity_id": str(farm_id)},
             "attachments": [{"media_id": str(community_media["_id"])}],
         })
         post = community_services.create_post(user_id, post_payload)
