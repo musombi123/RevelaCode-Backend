@@ -38,10 +38,13 @@ PLANS = [
         "currency": "KES",
         "interval": "month",
         "status": "proposed",
+        "storage_quota_gb": 10,
         "features": [
             "Higher AI usage allowance",
             "Expanded AI history",
             "Eligible advanced AI features",
+            "10 GB private cloud storage",
+            "Local, cloud or hybrid storage preference",
         ],
     },
     {
@@ -52,10 +55,13 @@ PLANS = [
         "currency": "KES",
         "interval": "month",
         "status": "proposed",
+        "storage_quota_gb": 50,
         "features": [
             "Higher AI usage allowance",
             "Advanced AI tools",
             "Priority access where available",
+            "50 GB private cloud storage",
+            "Local, cloud or hybrid storage preference",
         ],
     },
     {
@@ -118,7 +124,7 @@ PLANS = [
         "code": "elimu_small",
         "name": "Elimu Small School",
         "hub": "elimu",
-        "amount": "499.00",
+        "amount": "1500.00",
         "currency": "KES",
         "interval": "month",
         "status": "proposed",
@@ -131,7 +137,7 @@ PLANS = [
         "code": "elimu_standard",
         "name": "Elimu Standard",
         "hub": "elimu",
-        "amount": "1499.00",
+        "amount": "2500.00",
         "currency": "KES",
         "interval": "month",
         "status": "proposed",
@@ -144,7 +150,7 @@ PLANS = [
         "code": "elimu_advanced",
         "name": "Elimu Advanced",
         "hub": "elimu",
-        "amount": "2999.00",
+        "amount": "4000.00",
         "currency": "KES",
         "interval": "month",
         "status": "proposed",
@@ -183,7 +189,7 @@ PLANS = [
     },
 ]
 
-_EDITABLE_FIELDS = ("name", "amount", "interval", "status", "features", "best_value")
+_EDITABLE_FIELDS = ("name", "amount", "interval", "duration_days", "storage_quota_gb", "status", "features", "best_value")
 
 
 def _load_overrides():
