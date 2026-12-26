@@ -10,7 +10,6 @@ from pymongo import ReturnDocument
 from backend.jumuiya.core.database import collection
 from backend.jumuiya.core.errors import APIError
 from backend.jumuiya.core.audit import log_action
-from backend.jumuiya.biashara.intelligence.services.market_data_service import get_market_signals
 
 from backend.jumuiya.shamba.models import (
     farmer_document,
@@ -1162,6 +1161,11 @@ def get_market(
             404,
             "farm_not_found",
         )
+
+    # Market intelligence is an optional integration for this request.
+    # Keep it lazy so core Shamba services (including offline sync and
+    # plot/crop operations) do not import the HTTP market-data stack.
+    from backend.jumuiya.biashara.intelligence.services.market_data_service import get_market_signals
 
     # Shamba uses the shared Kenya Agricultural Market Information
     # System (KAMIS) feed. Farmer marketplace listings are not
