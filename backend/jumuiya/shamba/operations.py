@@ -99,7 +99,45 @@ def operations_overview(farm_id):
     ledger = _list(LEDGER, user_id, farm_id, 500)
     crops = services.list_crops(user_id, farm_id)
     production = _list(LIVESTOCK_PRODUCTION, user_id, farm_id, 200)
-    veterinary = _list(VETERINARY, user_id, farm_id, 200)
+    veterinary = _list(VETERINARY, user_id, farm_id, 500)
+    now = datetime.now(timezone.utc)
+    veterinary_due = []
+    for record in veterinary:
+        due_at = record.get("next_due_at")
+        if due_at is None:
+            continue
+        if isinstance(due_at, str):
+            try:
+                due_at = datetime.fromisoformat(due_at.replace("Z", "+00:00"))
+            except ValueError:
+                continue
+        if due_at.tzinfo is None:
+            due_at = due_at.replace(tzinfo=timezone.utc)
+        due_status = "overdue" if due_at < now else "due_soon" if due_at <= now + timedelta(days=7) else "scheduled"
+        veterinary_due.append({**record, "due_status": due_status})
+    veterinary_due.sort(key=lambda item: item.get("next_due_at") or now)
+    livestock_performance = list(collection(LIVESTOCK_PRODUCTION).aggregate([
+        {"$match": {"owner_user_id": str(user_id), "farm_id": str(farm_id)}},
+        {"$group": {
+            "_id": {"category": "$livestock_category", "group_id": "$group_id", "group_name": "$group_name", "record_type": "$record_type", "unit": "$unit"},
+            "record_count": {"$sum": 1},
+            "total_quantity": {"$sum": {"$ifNull": ["$quantity", 0]}},
+            "total_cost": {"$sum": {"$ifNull": ["$cost", 0]}},
+            "latest_recorded_at": {"$max": "$recorded_at"},
+        }},
+        {"$sort": {"_id.category": 1, "_id.group_name": 1, "_id.record_type": 1}},
+    ]))
+    livestock_performance = [{
+        "category": item.get("_id", {}).get("category"),
+        "group_id": item.get("_id", {}).get("group_id"),
+        "group_name": item.get("_id", {}).get("group_name"),
+        "record_type": item.get("_id", {}).get("record_type"),
+        "unit": item.get("_id", {}).get("unit"),
+        "record_count": int(item.get("record_count") or 0),
+        "total_quantity": float(item.get("total_quantity") or 0),
+        "total_cost": float(item.get("total_cost") or 0),
+        "latest_recorded_at": item.get("latest_recorded_at"),
+    } for item in livestock_performance]
     crop_journey = services.serialise_many(list(collection("jumuiya_shamba_crop_journey").find({
         "owner_user_id": user_id, "farm_id": str(farm_id)
     }).sort("recorded_at", -1).limit(500)))
@@ -115,7 +153,9 @@ def operations_overview(farm_id):
     expenses = float((totals[0] if totals else {}).get("expenses") or 0)
     return ok({
         "farm": farm, "plots": plots, "crops": crops, "livestock": livestock,
-        "production": production, "veterinary": veterinary, "crop_journey": crop_journey, "tasks": tasks,
+        "production": production, "livestock_performance": livestock_performance,
+        "veterinary": veterinary, "veterinary_due": veterinary_due,
+        "crop_journey": crop_journey, "tasks": tasks,
         "ledger": ledger, "summary": {
             "plot_count": len(plots), "crop_count": len(crops),
             "livestock_groups": len(livestock),
