@@ -25,6 +25,7 @@ on:
       - "backend/tests/test_biashara_business_forecast.py"
       - "tests/test_faith_premium_curriculum.py"
       - "tests/test_revenue_entitlements_and_mpesa.py"
+      - "tests/test_revenue_accounting_and_storage.py"
       - ".github/workflows/revenue-engine-validation.yml"
 
 jobs:
