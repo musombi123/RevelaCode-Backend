@@ -620,6 +620,124 @@ def upload_shamba_record_media(farm_id, entity_type, entity_id):
                 pass
 
 
+
+
+@shamba_bp.post("/operations/farms/<farm_id>/media/<file_id>/share-to-community")
+@require_authenticated
+@require_farm_rights_review
+def share_shamba_media_to_community(farm_id, file_id):
+    """Publish a farmer-approved Shamba image/video through Community Hub."""
+    user_id = str(current_user_id())
+    try:
+        media_id = ObjectId(str(file_id))
+    except (InvalidId, TypeError, ValueError):
+        raise APIError("Invalid farm attachment identifier.", 400, "shamba_media_id_invalid")
+
+    media = collection(SHAMBA_RECORD_MEDIA_COLLECTION).find_one({
+        "_id": media_id,
+        "uploaded_by_user_id": user_id,
+        "farm_id": str(farm_id),
+        "kind": {"$in": ["image", "video"]},
+    })
+    if not media:
+        raise APIError("Photo or video not found in this farm.", 404, "shamba_media_not_found")
+
+    data = body()
+    caption = str(data.get("caption") or "").strip()
+    if not caption:
+        raise APIError("Write a caption before publishing this farm media.", 422, "community_caption_required")
+    if len(caption) > 10000:
+        raise APIError("The caption is too long.", 422, "community_caption_too_long")
+
+    existing_post_id = media.get("community_post_id")
+    if existing_post_id:
+        raise APIError(
+            "This farm attachment has already been published to Community Hub.",
+            409,
+            "shamba_media_already_shared",
+        )
+
+    public_id = str(media.get("public_id") or "")
+    secure_url = str(media.get("secure_url") or "")
+    resource_type = str(media.get("resource_type") or media.get("kind") or "")
+    if not public_id or not secure_url.startswith("https://") or resource_type not in {"image", "video"}:
+        raise APIError("The farm attachment is missing a valid Cloudinary media reference.", 422, "shamba_media_reference_invalid")
+
+    community_media = collection("jumuiya_community_media").find_one({
+        "uploaded_by_user_id": user_id,
+        "source_shamba_media_id": str(media_id),
+    })
+    inserted_community_media = False
+    if not community_media:
+        community_document = {
+            "uploaded_by_user_id": user_id,
+            "file_name": str(media.get("file_name") or "Shamba farm media")[:180],
+            "kind": str(media.get("kind")),
+            "mime_type": str(media.get("mime_type") or ""),
+            "format": str(media.get("format") or ""),
+            "size_bytes": int(media.get("size_bytes") or 0),
+            "secure_url": secure_url,
+            "public_id": public_id,
+            "resource_type": resource_type,
+            "created_at": datetime.now(timezone.utc),
+            "source_shamba_media_id": str(media_id),
+            "source_farm_id": str(farm_id),
+            "source_entity_type": str(media.get("entity_type") or ""),
+            "source_entity_id": str(media.get("entity_id") or ""),
+        }
+        inserted = collection("jumuiya_community_media").insert_one(community_document)
+        community_document["_id"] = inserted.inserted_id
+        community_media = community_document
+        inserted_community_media = True
+
+    entity_type = str(media.get("entity_type") or "")
+    entity_id = str(media.get("entity_id") or "")
+    entity = _shamba_media_target(user_id, farm_id, entity_type, entity_id)
+    record_name = str(entity.get("name") or entity.get("animal_tag") or entity.get("crop_name") or entity.get("category") or "Farm record")
+    title = str(data.get("title") or f"{record_name} · Farm update").strip()[:200]
+    try:
+        from backend.jumuiya.community import schemas as community_schemas
+        from backend.jumuiya.community import services as community_services
+
+        post_payload = community_schemas.create_post_payload({
+            "title": title or "Farm update",
+            "body": caption,
+            "hub": "community",
+            "category": "agriculture",
+            "tags": ["Shamba", "Agriculture"],
+            "visibility": "public",
+            "attachments": [{"media_id": str(community_media["_id"])}],
+        })
+        post = community_services.create_post(user_id, post_payload)
+        post_id = str(post.get("id") or post.get("_id") or "")
+        if not post_id:
+            raise APIError("Community Hub did not return a post identifier.", 502, "community_post_id_missing")
+        collection(SHAMBA_RECORD_MEDIA_COLLECTION).update_one(
+            {"_id": media_id, "uploaded_by_user_id": user_id, "farm_id": str(farm_id)},
+            {"$set": {
+                "community_post_id": post_id,
+                "community_media_id": str(community_media["_id"]),
+                "community_shared_at": datetime.now(timezone.utc),
+            }},
+        )
+        return created({
+            "post": post,
+            "community_post_id": post_id,
+            "farm_media_id": str(media_id),
+            "source_farm_id": str(farm_id),
+            "source_entity_type": entity_type,
+            "source_entity_id": entity_id,
+        }, "Farm media published to Community Hub.")
+    except APIError:
+        if inserted_community_media:
+            collection("jumuiya_community_media").delete_one({"_id": community_media["_id"], "uploaded_by_user_id": user_id})
+        raise
+    except Exception as exc:
+        if inserted_community_media:
+            collection("jumuiya_community_media").delete_one({"_id": community_media["_id"], "uploaded_by_user_id": user_id})
+        raise APIError("Unable to publish this farm media to Community Hub.", 502, "shamba_community_publish_failed") from exc
+
+
 @shamba_bp.get("/operations/farms/<farm_id>/media/<entity_type>/<entity_id>")
 @require_authenticated
 @require_farm_rights_review
