@@ -40,7 +40,7 @@ PLATFORM_ADMIN_ROLES = (
     "revelacode_admin",
 )
 ALLOWED_PLAN_STATUSES = {"proposed", "available", "retired"}
-ALLOWED_INTERVALS = {"month", "year", "one_time"}
+ALLOWED_INTERVALS = {"month", "term", "year", "one_time"}
 
 
 def _error(message, status=400, code="invalid_request"):
@@ -112,8 +112,8 @@ def _validate_features(value):
 
 def _validate_plan_values(data, *, creating, existing=None):
     existing = existing or {}
-    allowed = {"code", "name", "hub", "amount", "interval", "status", "features", "best_value"} if creating else {
-        "name", "amount", "interval", "status", "features", "best_value"
+    allowed = {"code", "name", "hub", "amount", "interval", "duration_days", "storage_quota_gb", "status", "features", "best_value"} if creating else {
+        "name", "amount", "interval", "duration_days", "storage_quota_gb", "status", "features", "best_value"
     }
     extra = set(data) - allowed
     if extra:
@@ -151,6 +151,20 @@ def _validate_plan_values(data, *, creating, existing=None):
         raise ValueError("Interval must be month, year, or one_time.")
     values["interval"] = interval.strip().lower()
 
+    duration_value = data.get("duration_days", existing.get("duration_days"))
+    if values["interval"] == "term":
+        values["duration_days"] = _parse_positive_int(duration_value, "Term duration", 120, 180)
+    elif duration_value not in (None, ""):
+        values["duration_days"] = _parse_positive_int(duration_value, "Duration", 30, 730)
+    storage_value = data.get("storage_quota_gb", existing.get("storage_quota_gb", 0))
+    try:
+        storage_quota = int(storage_value or 0)
+    except (TypeError, ValueError):
+        raise ValueError("Storage quota must be a whole number of GB.") from None
+    if isinstance(storage_value, bool) or storage_quota < 0 or storage_quota > 2048:
+        raise ValueError("Storage quota must be between 0 and 2048 GB.")
+    values["storage_quota_gb"] = storage_quota
+
     status = data.get("status", existing.get("status", "proposed"))
     if not isinstance(status, str) or status.strip().lower() not in ALLOWED_PLAN_STATUSES:
         raise ValueError("Status must be proposed, available, or retired.")
@@ -184,8 +198,8 @@ def _validate_plan_values(data, *, creating, existing=None):
         hub = values.get("hub", existing.get("hub", ""))
         if hub not in HUBS:
             raise ValueError("Only individual hub subscriptions can be published for checkout.")
-        if values["interval"] not in {"month", "year"}:
-            raise ValueError("Only monthly and yearly subscription plans can be published for checkout.")
+        if values["interval"] not in {"month", "term", "year"}:
+            raise ValueError("Only monthly, per-term and yearly subscription plans can be published for checkout.")
         if values["amount"] == "0.00":
             raise ValueError("A published subscription must have a positive price.")
         if amount != amount.to_integral_value():
