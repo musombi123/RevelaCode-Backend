@@ -262,8 +262,10 @@ def storage_upload_file():
             use_filename=False,
         )
         cloud_public_id = str(result.get("public_id") or "")
-        if not cloud_public_id or str(result.get("type") or "authenticated") != "authenticated":
-            raise APIError("The private storage provider returned an invalid asset.", 502, "storage_provider_invalid_response")
+        if cloud_public_id:
+            public_id = cloud_public_id
+        if not cloud_public_id or str(result.get("type") or "").lower() != "authenticated":
+            raise APIError("The private storage provider did not confirm authenticated asset delivery.", 502, "storage_provider_invalid_response")
 
         actual_size = int(result.get("bytes") or total_bytes)
         if actual_size != reserved_bytes:
