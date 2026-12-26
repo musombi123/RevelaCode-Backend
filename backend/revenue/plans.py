@@ -159,6 +159,43 @@ PLANS = [
             "Expanded reporting and controls",
         ],
     },
+
+    {
+        "code": "elimu_small_term", "name": "Elimu Small School — Per Term",
+        "hub": "elimu", "amount": "4500.00", "currency": "KES",
+        "interval": "term", "duration_days": 120, "status": "proposed",
+        "features": ["School administration features", "Plan-specific staff access"],
+    },
+    {
+        "code": "elimu_standard_term", "name": "Elimu Growing School — Per Term",
+        "hub": "elimu", "amount": "7500.00", "currency": "KES",
+        "interval": "term", "duration_days": 120, "status": "proposed",
+        "features": ["Expanded school administration", "Additional reporting capabilities"],
+    },
+    {
+        "code": "elimu_advanced_term", "name": "Elimu Established School — Per Term",
+        "hub": "elimu", "amount": "12000.00", "currency": "KES",
+        "interval": "term", "duration_days": 120, "status": "proposed",
+        "features": ["Advanced school administration", "Expanded reporting and controls"],
+    },
+    {
+        "code": "elimu_small_annual", "name": "Elimu Small School — Annual",
+        "hub": "elimu", "amount": "12000.00", "currency": "KES",
+        "interval": "year", "status": "proposed",
+        "features": ["School administration features", "Plan-specific staff access"],
+    },
+    {
+        "code": "elimu_standard_annual", "name": "Elimu Growing School — Annual",
+        "hub": "elimu", "amount": "20000.00", "currency": "KES",
+        "interval": "year", "status": "proposed",
+        "features": ["Expanded school administration", "Additional reporting capabilities"],
+    },
+    {
+        "code": "elimu_advanced_annual", "name": "Elimu Established School — Annual",
+        "hub": "elimu", "amount": "32000.00", "currency": "KES",
+        "interval": "year", "status": "proposed",
+        "features": ["Advanced school administration", "Expanded reporting and controls"],
+    },
     {
         "code": "marketplace_starter",
         "name": "Marketplace Starter",
