@@ -1030,6 +1030,8 @@ def _storage_snapshot(user_id):
     """Return storage rights from the user's active RevelaAI subscription."""
     subscription = _active_subscription(str(user_id), "smart_ai")
     snapshot = subscription.get("plan_snapshot", {}) if subscription else {}
+    if not isinstance(snapshot, dict):
+        snapshot = {}
     try:
         quota_gb = max(0, min(2048, int(snapshot.get("storage_quota_gb") or 0)))
     except (TypeError, ValueError):
