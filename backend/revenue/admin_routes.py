@@ -535,3 +535,32 @@ def revenue_admin_update_plan(plan_code):
         "billing_enabled": published,
         "checkout_enabled": published,
     }), 200
+
+
+
+@revenue_bp.get("/admin/ledger/journals")
+@require_authenticated
+@require_roles(*PLATFORM_ADMIN_ROLES)
+def revenue_admin_accounting_journals():
+    """List immutable, balanced journals created from verified payments."""
+    from backend.revenue.accounting import list_journals
+
+    try:
+        page = _parse_positive_int(request.args.get("page"), "page", 1)
+        per_page = _parse_positive_int(request.args.get("per_page"), "per_page", 25, 100)
+        hub = request.args.get("hub", "").strip().lower() or None
+        if hub and hub not in SUPPORTED_REVENUE_STREAMS:
+            return _error("Unsupported revenue hub.", 400, "unsupported_revenue_stream")
+        result = list_journals(page=page, per_page=per_page, hub=hub)
+    except ValueError as exc:
+        return _error(str(exc), 400, "invalid_ledger_query")
+    except Exception:
+        from flask import current_app
+        current_app.logger.exception("Failed to read accounting journals")
+        return _error("The accounting journal is temporarily unavailable.", 503, "accounting_ledger_unavailable")
+
+    return jsonify({
+        "success": True,
+        **result,
+        "accounting_note": "Posted journals are immutable and balanced. Subscription receipts debit M-PESA clearing and credit deferred subscription revenue; service-period revenue recognition is a separate accounting event.",
+    }), 200
