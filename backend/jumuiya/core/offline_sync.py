@@ -189,6 +189,8 @@ def _apply_event(user_id: str, item: Mapping[str, Any]) -> Any:
             return operations.create_farm_task_record(user_id, farm_id, record)
         if entity == "farm_task" and operation == "update":
             return operations.update_farm_task_record(user_id, farm_id, item["record_id"], record)
+        if entity == "farm_ledger" and operation in {"create", "append"}:
+            return operations.create_farm_ledger_record(user_id, farm_id, record)
         if entity == "soil_test" and operation in {"create", "append"}:
             return services.create_soil_test(user_id, farm_id, schemas.soil_test_payload(record))
         if entity == "activity" and operation in {"create", "append"}:
