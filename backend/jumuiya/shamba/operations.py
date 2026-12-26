@@ -228,32 +228,7 @@ def update_farm_task(farm_id, task_id):
 @shamba_operations_bp.post("/farms/<farm_id>/ledger")
 @require_authenticated
 def create_ledger_entry(farm_id):
-    user_id = str(current_user_id())
-    _farm(user_id, farm_id)
-    data = _body()
-    entry_type = _text(data, "entry_type", True, 20).lower()
-    if entry_type not in {"income", "expense"}:
-        raise APIError("entry_type must be income or expense.", 422, "ledger_entry_type_invalid")
-    amount = _number(data, "amount", True, 0.01)
-    currency = _text(data, "currency") or "KES"
-    if currency != "KES":
-        raise APIError("Only KES is currently supported for farm ledger entries.", 422, "ledger_currency_invalid")
-    now = _now()
-    document = {
-        "owner_user_id": user_id, "farm_id": str(farm_id), "entry_type": entry_type,
-        "amount": round(amount, 2), "currency": currency,
-        "category": _text(data, "category", True, 80),
-        "description": _text(data, "description", False, 500),
-        "plot_id": _text(data, "plot_id", False, 80) or None,
-        "crop_id": _text(data, "crop_id", False, 80) or None,
-        "occurred_at": _text(data, "occurred_at", False, 40) or now.isoformat(),
-        "receipt_reference": _text(data, "receipt_reference", False, 120),
-        "created_at": now, "updated_at": now,
-    }
-    result = collection(LEDGER).insert_one(document)
-    document["_id"] = result.inserted_id
-    services.log_action(user_id, "shamba_ledger_entry_created", {"farm_id": str(farm_id), "entry_id": str(result.inserted_id), "entry_type": entry_type})
-    return created(services.serialise(document), "Farm financial entry recorded.")
+    return created(create_farm_ledger_record(str(current_user_id()), farm_id, _body()), "Farm financial entry recorded.")
 
 
 # ---------------------------------------------------------------------------
@@ -590,6 +565,35 @@ def update_farm_task_record(user_id, farm_id, task_id, data):
         except Exception:
             logger.exception("Unable to update calendar reminder state for Shamba task %s", task_id)
     return services.serialise(updated)
+
+
+def create_farm_ledger_record(user_id, farm_id, data):
+    _farm(user_id, farm_id)
+    entry_type = _text(data, "entry_type", True, 20).lower()
+    if entry_type not in {"income", "expense"}:
+        raise APIError("entry_type must be income or expense.", 422, "ledger_entry_type_invalid")
+    amount = _number(data, "amount", True, 0.01)
+    currency = _text(data, "currency") or "KES"
+    if currency != "KES":
+        raise APIError("Only KES is currently supported for farm ledger entries.", 422, "ledger_currency_invalid")
+    now = _now()
+    document = {
+        "owner_user_id": str(user_id), "farm_id": str(farm_id), "entry_type": entry_type,
+        "amount": round(amount, 2), "currency": currency,
+        "category": _text(data, "category", True, 80),
+        "description": _text(data, "description", False, 500),
+        "plot_id": _text(data, "plot_id", False, 80) or None,
+        "crop_id": _text(data, "crop_id", False, 80) or None,
+        "occurred_at": _text(data, "occurred_at", False, 40) or now.isoformat(),
+        "receipt_reference": _text(data, "receipt_reference", False, 120),
+        "created_at": now, "updated_at": now,
+    }
+    result = collection(LEDGER).insert_one(document)
+    document["_id"] = result.inserted_id
+    services.log_action(str(user_id), "shamba_ledger_entry_created", {
+        "farm_id": str(farm_id), "entry_id": str(result.inserted_id), "entry_type": entry_type,
+    })
+    return services.serialise(document)
 
 
 def create_livestock_production_record(user_id, farm_id, group_id, data):
