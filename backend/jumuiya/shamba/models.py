@@ -225,6 +225,7 @@ def crop_document(user_id, farm_id, data):
         "owner_user_id": str(user_id),
 
         "farm_id": str(farm_id),
+        "plot_id": str(data.get("plot_id") or "").strip() or None,
 
         # ----------------------------------------------------
         # CROP IDENTITY
@@ -249,13 +250,12 @@ def crop_document(user_id, farm_id, data):
             "",
         ),
 
-        "planting_date": data.get(
-            "planting_date"
-        ),
-
-        "expected_harvest_date": data.get(
-            "expected_harvest_date"
-        ),
+        "planting_date": data.get("planting_date"),
+        "expected_harvest_date": data.get("expected_harvest_date"),
+        "planting_method": data.get("planting_method", ""),
+        "seed_quantity": _float(data.get("seed_quantity")),
+        "seed_unit": data.get("seed_unit", "kg"),
+        "lifecycle_stage": data.get("lifecycle_stage", "planned"),
 
         # ----------------------------------------------------
         # LAND ALLOCATION
