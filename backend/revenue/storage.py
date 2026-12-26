@@ -20,6 +20,7 @@ from bson import ObjectId
 from bson.errors import InvalidId
 from flask import jsonify, request
 from pymongo import ASCENDING, DESCENDING, ReturnDocument
+from pymongo.errors import DuplicateKeyError
 
 from backend.jumuiya.core.database import collection
 from backend.jumuiya.core.errors import APIError
@@ -96,11 +97,15 @@ def _entitlement(user_id, *, require_cloud_mode=True):
 def _reserve_quota(user_id, size_bytes, quota_bytes):
     usage = collection(USAGE_COLLECTION)
     now = _now()
-    usage.update_one(
-        {"user_id": user_id},
-        {"$setOnInsert": {"used_bytes": 0, "created_at": now}},
-        upsert=True,
-    )
+    try:
+        usage.update_one(
+            {"user_id": user_id},
+            {"$setOnInsert": {"used_bytes": 0, "created_at": now}},
+            upsert=True,
+        )
+    except DuplicateKeyError:
+        # A concurrent first upload may win the unique user row insert.
+        pass
     reserved = usage.find_one_and_update(
         {
             "user_id": user_id,
