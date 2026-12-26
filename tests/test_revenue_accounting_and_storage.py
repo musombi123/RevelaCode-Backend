@@ -1,0 +1,142 @@
+from __future__ import annotations
+
+from decimal import Decimal
+from types import SimpleNamespace
+
+import pytest
+
+from backend.revenue import accounting, admin_routes, plans, subscriptions
+
+
+class FakeRows:
+    def __init__(self):
+        self.rows = []
+
+    def create_index(self, *args, **kwargs):
+        return None
+
+    def find_one(self, query):
+        return next((row for row in self.rows if all(row.get(k) == v for k, v in query.items())), None)
+
+    def insert_one(self, document):
+        saved = dict(document)
+        saved["_id"] = f"journal-{len(self.rows) + 1}"
+        self.rows.append(saved)
+        return SimpleNamespace(inserted_id=saved["_id"])
+
+    def count_documents(self, query):
+        return len(self.rows)
+
+    def find(self, query):
+        return FakeCursor([row for row in self.rows if all(row.get(k) == v for k, v in query.items())])
+
+
+class FakeCursor(list):
+    def sort(self, *args, **kwargs):
+        return self
+
+    def skip(self, amount):
+        return FakeCursor(self[amount:])
+
+    def limit(self, amount):
+        return FakeCursor(self[:amount])
+
+
+@pytest.fixture
+def journal_rows(monkeypatch):
+    rows = FakeRows()
+    monkeypatch.setattr(accounting, "collection", lambda name: rows)
+    monkeypatch.setattr(accounting, "_INDEX_READY", False)
+    return rows
+
+
+def _payment_event():
+    return {
+        "provider": "mpesa",
+        "provider_transaction_id": "QAB1234567",
+        "user_id": "customer-1",
+        "plan_code": "ai_plus",
+        "amount": "199.00",
+        "currency": "KES",
+        "receipt": "QAB1234567",
+    }
+
+
+def test_verified_subscription_payment_posts_balanced_journal_once(journal_rows):
+    event = _payment_event()
+    plan = {"code": "ai_plus", "hub": "smart_ai"}
+    subscription = {"_id": "subscription-1", "hub": "smart_ai"}
+
+    first = accounting.post_subscription_payment(event, plan, subscription)
+    replay = accounting.post_subscription_payment(event, plan, subscription)
+
+    assert first["journal_number"] == replay["journal_number"]
+    assert len(journal_rows.rows) == 1
+    assert first["total_debits"] == first["total_credits"] == "199.00"
+    assert first["entries"][0]["side"] == "debit"
+    assert first["entries"][1]["side"] == "credit"
+    assert first["entries"][0]["account_code"] == "1100"
+    assert first["entries"][1]["account_code"] == "2200"
+
+
+def test_accounting_journal_rejects_provider_reference_reuse_with_different_amount(journal_rows):
+    event = _payment_event()
+    accounting.post_subscription_payment(event, {"hub": "smart_ai"}, {"_id": "sub-1"})
+    changed = {**event, "amount": "299.00"}
+
+    with pytest.raises(accounting.AccountingJournalError):
+        accounting.post_subscription_payment(changed, {"hub": "smart_ai"}, {"_id": "sub-1"})
+
+
+@pytest.mark.parametrize(
+    ("interval", "duration_days", "expected"),
+    [("month", None, 30), ("term", 120, 120), ("year", None, 365)],
+)
+def test_subscription_duration_supports_month_term_and_year(interval, duration_days, expected):
+    plan = {"interval": interval}
+    if duration_days is not None:
+        plan["duration_days"] = duration_days
+    assert subscriptions.subscription_duration_days(plan) == expected
+
+
+@pytest.mark.parametrize("days", [0, -1, 181, 999])
+def test_subscription_term_duration_is_bounded(days):
+    with pytest.raises(ValueError):
+        subscriptions.subscription_duration_days({"interval": "term", "duration_days": days})
+
+
+def test_proposed_elimu_catalogue_contains_term_and_annual_options(monkeypatch):
+    monkeypatch.setattr(plans, "_load_overrides", lambda: {})
+    catalogue = plans.list_plans(hub="elimu")
+    codes = {item["code"] for item in catalogue}
+    assert {"elimu_small_term", "elimu_standard_term", "elimu_advanced_term"} <= codes
+    assert {"elimu_small_annual", "elimu_standard_annual", "elimu_advanced_annual"} <= codes
+    assert all(item["status"] == "proposed" for item in catalogue if item["code"].startswith("elimu_"))
+
+
+def test_ai_premium_catalogue_includes_cloud_storage_allowances(monkeypatch):
+    monkeypatch.setattr(plans, "_load_overrides", lambda: {})
+    catalogue = {item["code"]: item for item in plans.list_plans(hub="smart_ai")}
+    assert catalogue["ai_plus"]["storage_quota_gb"] == 10
+    assert catalogue["ai_pro"]["storage_quota_gb"] == 50
+
+
+def test_plan_admin_accepts_term_interval_without_publishing(monkeypatch):
+    monkeypatch.setattr(
+        admin_routes,
+        "get_plan",
+        lambda code: None,
+    )
+    values = admin_routes._validate_plan_values({
+        "code": "elimu_custom_term",
+        "name": "Elimu Custom Term",
+        "hub": "elimu",
+        "amount": "6000",
+        "interval": "term",
+        "duration_days": 120,
+        "status": "proposed",
+        "features": ["School administration"],
+    }, creating=True)
+    assert values["interval"] == "term"
+    assert values["duration_days"] == 120
+    assert values["status"] == "proposed"
