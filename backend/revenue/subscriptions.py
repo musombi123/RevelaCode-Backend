@@ -586,6 +586,24 @@ def revenue_billing_status():
     }), 200
 
 
+def subscription_duration_days(plan):
+    """Resolve a bounded subscription term without trusting client input."""
+    interval = str(plan.get("interval") or "").strip().lower()
+    if interval == "month":
+        return 30
+    if interval == "year":
+        return 365
+    if interval == "term":
+        try:
+            days = int(plan.get("duration_days") or 120)
+        except (TypeError, ValueError):
+            raise ValueError("Invalid term duration.") from None
+        if days < 1 or days > 180:
+            raise ValueError("Term duration must be between 1 and 180 days.")
+        return days
+    raise ValueError("Unsupported subscription interval.")
+
+
 def _subscription_plan_snapshot(plan):
     """Persist the purchased terms so later price edits cannot strand a paid customer."""
     return {
@@ -757,12 +775,9 @@ def activate_verified_payment(event, plan_override=None):
             previous_ends.append(ends_at)
     starts_at = max([_as_utc(now), *previous_ends])
     interval = plan["interval"]
-    duration_days = (
-        365 if interval == "year" else
-        int(plan.get("duration_days") or 120) if interval == "term" else
-        30
-    )
-    if duration_days < 1 or duration_days > 730:
+    try:
+        duration_days = subscription_duration_days(plan)
+    except ValueError:
         return _error("The subscription duration is invalid.", 409, "invalid_subscription_duration")
     ends_at = starts_at + timedelta(days=duration_days)
     subscription = {
