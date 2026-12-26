@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.revenue import accounting, admin_routes, plans, subscriptions
+from backend.revenue import accounting, admin_routes, plans, storage, subscriptions
 
 
 class FakeRows:
@@ -144,6 +144,8 @@ def test_plan_admin_accepts_term_interval_without_publishing(monkeypatch):
 
 
 def test_storage_snapshot_defaults_to_local_and_exposes_active_plan_quota(monkeypatch):
+    for key in ("CLOUDINARY_URL", "CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET"):
+        monkeypatch.delenv(key, raising=False)
     active = {
         "plan_code": "ai_plus",
         "plan_snapshot": {"storage_quota_gb": 10},
@@ -212,3 +214,81 @@ def test_paid_community_term_plan_is_rejected():
             "status": "proposed",
             "features": ["Community access"],
         }, creating=True)
+
+
+
+def test_cloudinary_storage_requires_all_backend_credentials(monkeypatch):
+    for key in ("CLOUDINARY_URL", "CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET"):
+        monkeypatch.delenv(key, raising=False)
+    assert storage.cloudinary_storage_configured() is False
+    monkeypatch.setenv("CLOUDINARY_CLOUD_NAME", "example")
+    monkeypatch.setenv("CLOUDINARY_API_KEY", "key")
+    monkeypatch.setenv("CLOUDINARY_API_SECRET", "secret")
+    assert storage.cloudinary_storage_configured() is True
+
+
+def test_storage_snapshot_enables_cloud_only_with_entitlement_and_provider(monkeypatch):
+    active = {
+        "plan_code": "ai_plus",
+        "plan_snapshot": {"storage_quota_gb": 10},
+        "ends_at": None,
+    }
+    monkeypatch.setattr(subscriptions, "_active_subscription", lambda *args, **kwargs: active)
+    monkeypatch.setattr(subscriptions, "collection", lambda name: SimpleNamespace(find_one=lambda query: {"mode": "cloud"}))
+    monkeypatch.setenv("CLOUDINARY_CLOUD_NAME", "example")
+    monkeypatch.setenv("CLOUDINARY_API_KEY", "key")
+    monkeypatch.setenv("CLOUDINARY_API_SECRET", "secret")
+
+    snapshot = subscriptions._storage_snapshot("customer-1")
+
+    assert snapshot["mode"] == "cloud"
+    assert snapshot["cloud_storage_entitled"] is True
+    assert snapshot["cloud_storage_available"] is True
+    assert snapshot["provider"] == "cloudinary"
+
+
+class FakeUsageCollection:
+    def __init__(self):
+        self.row = None
+
+    def update_one(self, query, update, upsert=False):
+        if self.row is None and upsert:
+            self.row = {"user_id": query["user_id"], "used_bytes": update["$setOnInsert"]["used_bytes"]}
+
+    def find_one_and_update(self, query, update, return_document=None):
+        if self.row is None:
+            return None
+        increment = int(update["$inc"]["used_bytes"])
+        maximum = int(query["$expr"]["$lte"][1])
+        if self.row["used_bytes"] + increment > maximum:
+            return None
+        self.row["used_bytes"] += increment
+        return dict(self.row)
+
+
+def test_storage_quota_reservation_is_atomic_and_enforces_limit(monkeypatch):
+    usage = FakeUsageCollection()
+    monkeypatch.setattr(storage, "collection", lambda name: usage)
+
+    assert storage._reserve_quota("customer-1", 700, 1000) == 700
+    assert storage._reserve_quota("customer-1", 300, 1000) == 1000
+    with pytest.raises(Exception) as error:
+        storage._reserve_quota("customer-1", 1, 1000)
+    assert getattr(error.value, "code", None) == "cloud_storage_quota_exceeded"
+    assert usage.row["used_bytes"] == 1000
+
+
+def test_storage_file_metadata_does_not_expose_provider_url_or_public_id():
+    document = {
+        "_id": "file-1",
+        "file_name": "statement.pdf",
+        "kind": "document",
+        "mime_type": "application/pdf",
+        "format": "pdf",
+        "size_bytes": 512,
+        "public_id": "revelacode/private-storage/private-asset",
+        "secure_url": "https://res.cloudinary.com/example/raw/authenticated/private-asset.pdf",
+    }
+    public = storage._public_file(document)
+    assert "public_id" not in public
+    assert "secure_url" not in public
