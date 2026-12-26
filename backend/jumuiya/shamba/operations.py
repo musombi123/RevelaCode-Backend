@@ -735,6 +735,18 @@ def add_veterinary_record(farm_id, group_id):
     return created(create_veterinary_record(str(current_user_id()), farm_id, group_id, _body()), "Veterinary record saved.")
 
 
+@shamba_operations_bp.get("/farms/<farm_id>/crops/<crop_id>/lifecycle")
+@require_authenticated
+def list_crop_lifecycle(farm_id, crop_id):
+    user_id = str(current_user_id())
+    _farm(user_id, farm_id)
+    services.get_crop(user_id, farm_id, crop_id)
+    items = list(collection("jumuiya_shamba_crop_journey").find({
+        "owner_user_id": user_id, "farm_id": str(farm_id), "crop_id": str(crop_id)
+    }).sort("recorded_at", -1).limit(200))
+    return ok(services.serialise_many(items))
+
+
 @shamba_operations_bp.post("/farms/<farm_id>/crops/<crop_id>/lifecycle")
 @require_authenticated
 def add_crop_lifecycle(farm_id, crop_id):
