@@ -1006,3 +1006,71 @@ def revenue_admin_trials():
             "pages": (total + per_page - 1) // per_page,
         },
     }), 200
+
+
+STORAGE_PREFERENCES_COLLECTION = "jumuiya_revenue_storage_preferences"
+
+
+def _storage_snapshot(user_id):
+    """Return storage rights from the user's active RevelaAI subscription."""
+    subscription = _active_subscription(str(user_id), "smart_ai")
+    snapshot = subscription.get("plan_snapshot", {}) if subscription else {}
+    try:
+        quota_gb = max(0, min(2048, int(snapshot.get("storage_quota_gb") or 0)))
+    except (TypeError, ValueError):
+        quota_gb = 0
+    preference = collection(STORAGE_PREFERENCES_COLLECTION).find_one({"user_id": str(user_id)}) or {}
+    mode = str(preference.get("mode") or "local").strip().lower()
+    if mode not in {"local", "cloud", "hybrid"}:
+        mode = "local"
+    if quota_gb <= 0 and mode != "local":
+        mode = "local"
+    return {
+        "mode": mode,
+        "local_storage_available": True,
+        "cloud_storage_available": quota_gb > 0,
+        "hybrid_storage_available": quota_gb > 0,
+        "cloud_quota_gb": quota_gb,
+        "cloud_quota_bytes": quota_gb * 1024 * 1024 * 1024,
+        "subscription_plan": subscription.get("plan_code") if subscription else None,
+        "subscription_ends_at": _iso(_as_utc(subscription.get("ends_at"))) if subscription else None,
+        "provider_configured": False,
+        "provider_note": "Cloud object-storage provider and credentials must be configured before file uploads can use cloud storage.",
+    }
+
+
+@revenue_bp.get("/storage/me")
+@require_authenticated
+def revenue_storage_me():
+    """Return the authenticated user's local/cloud/hybrid storage entitlement."""
+    return jsonify({"success": True, "storage": _storage_snapshot(current_user_id())}), 200
+
+
+@revenue_bp.put("/storage/me")
+@require_authenticated
+def revenue_storage_update():
+    """Persist the user's storage preference without silently moving files."""
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return _error("A JSON request body is required.", 400, "invalid_json_body")
+    mode = str(payload.get("mode") or "").strip().lower()
+    if mode not in {"local", "cloud", "hybrid"}:
+        return _error("Storage mode must be local, cloud or hybrid.", 400, "invalid_storage_mode")
+    user_id = str(current_user_id())
+    snapshot = _storage_snapshot(user_id)
+    if mode in {"cloud", "hybrid"} and not snapshot["cloud_storage_available"]:
+        return _error("An active RevelaAI plan with cloud-storage capacity is required.", 403, "cloud_storage_entitlement_required")
+    now = now_utc()
+    collection(STORAGE_PREFERENCES_COLLECTION).update_one(
+        {"user_id": user_id},
+        {"$set": {"mode": mode, "updated_at": now}, "$setOnInsert": {"created_at": now}},
+        upsert=True,
+    )
+    log_action(
+        user_id=user_id,
+        action="revenue.storage.preference_updated",
+        resource="storage_preference",
+        resource_id=user_id,
+        metadata={"mode": mode},
+    )
+    return jsonify({"success": True, "storage": _storage_snapshot(user_id)}), 200
