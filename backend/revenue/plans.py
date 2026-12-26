@@ -317,6 +317,8 @@ def list_plans(hub=None, *, include_retired=False):
             "amount": stored.get("amount", "0.00"),
             "currency": "KES",
             "interval": stored.get("interval", "month"),
+            "duration_days": stored.get("duration_days", 0),
+            "storage_quota_gb": stored.get("storage_quota_gb", 0),
             "status": stored.get("status", "proposed"),
             "features": list(stored.get("features") or []),
             "best_value": bool(stored.get("best_value", False)),
