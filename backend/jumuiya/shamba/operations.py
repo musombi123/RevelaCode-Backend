@@ -106,14 +106,9 @@ def operations_overview(farm_id):
         due_at = record.get("next_due_at")
         if due_at is None:
             continue
-        if isinstance(due_at, str):
-            try:
-                due_at = datetime.fromisoformat(due_at.replace("Z", "+00:00"))
-            except ValueError:
-                continue
-        if due_at.tzinfo is None:
-            due_at = due_at.replace(tzinfo=timezone.utc)
-        due_status = "overdue" if due_at < now else "due_soon" if due_at <= now + timedelta(days=7) else "scheduled"
+        due_status = _veterinary_due_status(due_at, now)
+        if due_status is None:
+            continue
         veterinary_due.append({**record, "due_status": due_status})
     veterinary_due.sort(key=lambda item: item.get("next_due_at") or now)
     livestock_performance = list(collection(LIVESTOCK_PRODUCTION).aggregate([
@@ -286,6 +281,26 @@ def _object_id(value, label):
         return ObjectId(str(value))
     except (InvalidId, TypeError, ValueError):
         raise APIError("Invalid " + label + " identifier.", 400, "invalid_" + label + "_id")
+
+
+def _veterinary_due_status(due_at, now=None):
+    if isinstance(due_at, str):
+        try:
+            due_at = datetime.fromisoformat(due_at.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    if not isinstance(due_at, datetime):
+        return None
+    if due_at.tzinfo is None:
+        due_at = due_at.replace(tzinfo=timezone.utc)
+    reference = now or datetime.now(timezone.utc)
+    if reference.tzinfo is None:
+        reference = reference.replace(tzinfo=timezone.utc)
+    if due_at < reference:
+        return "overdue"
+    if due_at <= reference + timedelta(days=7):
+        return "due_soon"
+    return "scheduled"
 
 
 def _parse_when(value, field, required=False):
