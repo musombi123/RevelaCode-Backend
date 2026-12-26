@@ -695,8 +695,8 @@ def revenue_start_checkout():
         )
     if hub not in {"shamba", "biashara", "elimu", "community", "smart_ai", "marketplace", "faith"}:
         return _error("Only hub subscription plans can be purchased here.", 400, "subscription_plan_required")
-    if str(plan.get("interval") or "").lower() not in {"month", "year"}:
-        return _error("This plan does not represent a monthly or yearly subscription.", 400, "invalid_subscription_interval")
+    if str(plan.get("interval") or "").lower() not in {"month", "term", "year"}:
+        return _error("This plan does not represent a monthly, per-term or yearly subscription.", 400, "invalid_subscription_interval")
     try:
         amount = to_money(plan.get("amount"), allow_zero=False)
         phone = _phone(payload.get("phone"))
