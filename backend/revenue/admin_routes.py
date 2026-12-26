@@ -148,7 +148,7 @@ def _validate_plan_values(data, *, creating, existing=None):
 
     interval = data.get("interval", existing.get("interval", "month"))
     if not isinstance(interval, str) or interval.strip().lower() not in ALLOWED_INTERVALS:
-        raise ValueError("Interval must be month, year, or one_time.")
+        raise ValueError("Interval must be month, term, year, or one_time.")
     values["interval"] = interval.strip().lower()
 
     duration_value = data.get("duration_days", existing.get("duration_days"))
