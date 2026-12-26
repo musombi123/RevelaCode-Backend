@@ -322,7 +322,7 @@ def get_pricing_status():
         if (
             plan.get("hub") in {"shamba", "biashara", "elimu", "smart_ai", "marketplace"}
             and plan.get("status") == "available"
-            and str(plan.get("interval", "")).lower() in {"month", "year"}
+            and str(plan.get("interval", "")).lower() in {"month", "term", "year"}
             and str(plan.get("amount", "0")) not in {"0", "0.0", "0.00"}
         ):
             return "published"
