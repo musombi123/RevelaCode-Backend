@@ -52,7 +52,7 @@ jobs:
           python-version: "3.11"
           cache: pip
       - name: Install revenue-engine test dependencies
-        run: python -m pip install --upgrade pip && python -m pip install pytest Flask python-dotenv pymongo PyJWT requests resend
+        run: python -m pip install --upgrade pip && python -m pip install pytest Flask python-dotenv pymongo PyJWT requests resend cloudinary Pillow
       - name: Compile revenue, Biashara intelligence, and regression tests
         run: python -m compileall -q backend/revenue backend/routes/study_routes.py backend/study/faith_premium_curriculum.py backend/jumuiya/biashara backend/tests tests/test_faith_premium_curriculum.py tests/test_revenue_entitlements_and_mpesa.py tests/test_revenue_accounting_and_storage.py
       - name: Run revenue, website, forecast, and plan-entitlement tests
