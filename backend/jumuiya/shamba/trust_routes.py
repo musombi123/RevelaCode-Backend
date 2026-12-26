@@ -20,7 +20,6 @@ from typing import Any
 from bson import ObjectId
 from bson.errors import InvalidId
 from flask import Blueprint, request
-from PIL import Image, ImageFilter, ImageOps, ImageStat, UnidentifiedImageError
 
 from backend.jumuiya.core.database import collection
 from backend.jumuiya.core.errors import APIError
@@ -202,6 +201,9 @@ def _admin_roles(f):
 
 
 def _photo_preflight(raw: bytes) -> tuple[dict, bytes, str]:
+    # Pillow is needed only for soil-photo processing, not trust checks or farm operations.
+    from PIL import Image, ImageFilter, ImageOps, ImageStat, UnidentifiedImageError
+
     try:
         candidate = Image.open(io.BytesIO(raw))
         candidate.verify()
