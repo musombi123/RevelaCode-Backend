@@ -797,6 +797,8 @@ def revenue_start_checkout():
             "currency": str(plan.get("currency") or "KES").upper(),
             "interval": str(plan.get("interval") or "").lower(),
             "status": "available",
+            "duration_days": int(plan.get("duration_days") or 0),
+            "storage_quota_gb": int(plan.get("storage_quota_gb") or 0),
         },
         "phone": phone,
         "provider": "mpesa",
