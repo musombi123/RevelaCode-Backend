@@ -17,7 +17,6 @@ from functools import wraps
 from datetime import datetime, timezone
 from typing import Any
 
-import requests
 from bson import ObjectId
 from bson.errors import InvalidId
 from flask import Blueprint, request
@@ -317,6 +316,10 @@ def _call_revelaai(raw: bytes, mime: str, preflight: dict, observations: str, fa
 
     vision_url = os.getenv("REVELA_AI_VISION_URL", "").strip()
     if vision_url:
+        # The optional vision integration is the only path that needs requests.
+        # Keep importing Shamba trust/verification routes independent of this HTTP client.
+        import requests
+
         payload = {
             "prompt": prompt,
             "domain": "shamba_soil_surface_screening",
