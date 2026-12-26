@@ -181,7 +181,7 @@ def _validate_plan_values(data, *, creating, existing=None):
     plan_hub = str(values.get("hub", existing.get("hub", "")) or "").strip().lower()
     if (
         plan_hub == "community"
-        and values["interval"] in {"month", "year"}
+        and values["interval"] in {"month", "term", "year"}
         and amount > 0
         and values["status"] != "retired"
     ):
