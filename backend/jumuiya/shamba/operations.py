@@ -27,6 +27,7 @@ logger = logging.getLogger(__name__)
 PLOTS = "jumuiya_shamba_plots"
 LIVESTOCK = "jumuiya_shamba_livestock"
 LIVESTOCK_PRODUCTION = "jumuiya_shamba_livestock_production"
+ANIMALS = "jumuiya_shamba_animals"
 VETERINARY = "jumuiya_shamba_veterinary_records"
 TASKS = "jumuiya_shamba_operations_tasks"
 LEDGER = "jumuiya_shamba_ledger"
@@ -95,6 +96,7 @@ def operations_overview(farm_id):
     farm = _farm(user_id, farm_id)
     plots = _list(PLOTS, user_id, farm_id)
     livestock = _list(LIVESTOCK, user_id, farm_id)
+    animals = _list(ANIMALS, user_id, farm_id, 1000)
     tasks = _list(TASKS, user_id, farm_id)
     ledger = _list(LEDGER, user_id, farm_id, 500)
     crops = services.list_crops(user_id, farm_id)
@@ -147,7 +149,7 @@ def operations_overview(farm_id):
     income = float((totals[0] if totals else {}).get("income") or 0)
     expenses = float((totals[0] if totals else {}).get("expenses") or 0)
     return ok({
-        "farm": farm, "plots": plots, "crops": crops, "livestock": livestock,
+        "farm": farm, "plots": plots, "crops": crops, "livestock": livestock, "animals": animals,
         "production": production, "livestock_performance": livestock_performance,
         "veterinary": veterinary, "veterinary_due": veterinary_due,
         "crop_journey": crop_journey, "tasks": tasks,
@@ -346,6 +348,117 @@ def _owned_livestock(user_id, farm_id, group_id):
     if not group:
         raise APIError("Livestock group not found in this farm.", 404, "livestock_group_not_found")
     return group
+
+
+def _owned_animal(user_id, farm_id, animal_id):
+    animal = collection(ANIMALS).find_one({
+        "_id": _object_id(animal_id, "animal"),
+        "owner_user_id": str(user_id),
+        "farm_id": str(farm_id),
+        "status": {"$ne": "deleted"},
+    })
+    if not animal:
+        raise APIError("Animal not found in this farm.", 404, "animal_not_found")
+    _owned_livestock(user_id, farm_id, animal.get("group_id"))
+    return animal
+
+
+def create_livestock_animal_record(user_id, farm_id, group_id, data):
+    _farm(user_id, farm_id)
+    group = _owned_livestock(user_id, farm_id, group_id)
+    tag = _text(data, "animal_tag", False, 80).upper()
+    if tag and collection(ANIMALS).find_one({
+        "owner_user_id": str(user_id), "farm_id": str(farm_id), "animal_tag": tag,
+        "status": {"$ne": "deleted"},
+    }):
+        raise APIError("That animal tag is already registered on this farm.", 409, "animal_tag_exists")
+    sex = _text(data, "sex", False, 12).lower()
+    if sex and sex not in {"female", "male", "unknown"}:
+        raise APIError("sex must be female, male or unknown.", 422, "animal_sex_invalid")
+    birth_date = _text(data, "birth_date", False, 40)
+    acquired_on = _text(data, "acquired_on", False, 40)
+    for field, value in (("birth_date", birth_date), ("acquired_on", acquired_on)):
+        if value:
+            try:
+                datetime.fromisoformat(value.replace("Z", "+00:00"))
+            except ValueError:
+                raise APIError(f"{field} must be an ISO date or timestamp.", 422, "animal_date_invalid")
+    now = _now()
+    document = {
+        "owner_user_id": str(user_id), "farm_id": str(farm_id), "group_id": str(group_id),
+        "animal_tag": tag or f"AN-{ObjectId()}".upper(),
+        "name": _text(data, "name", False, 100),
+        "species": str(group.get("category") or "other"),
+        "breed": _text(data, "breed", False, 100) or str(group.get("breed") or ""),
+        "sex": sex or "unknown", "birth_date": birth_date or None,
+        "acquired_on": acquired_on or None,
+        "source": _text(data, "source", False, 100),
+        "weight_kg": _number(data, "weight_kg", False, 0.001),
+        "identification_method": _text(data, "identification_method", False, 60),
+        "mother_tag": _text(data, "mother_tag", False, 80),
+        "father_tag": _text(data, "father_tag", False, 80),
+        "notes": _text(data, "notes", False, 1000),
+        "status": "active", "created_at": now, "updated_at": now,
+    }
+    result = collection(ANIMALS).insert_one(document)
+    document["_id"] = result.inserted_id
+    collection(LIVESTOCK).update_one(
+        {"_id": group["_id"], "owner_user_id": str(user_id), "farm_id": str(farm_id)},
+        {"$inc": {"individual_count": 1}, "$set": {"updated_at": now}},
+    )
+    services.log_action(str(user_id), "shamba_animal_registered", {
+        "farm_id": str(farm_id), "group_id": str(group_id), "animal_id": str(result.inserted_id),
+    })
+    return services.serialise(document)
+
+
+def update_livestock_animal_record(user_id, farm_id, animal_id, data):
+    _farm(user_id, farm_id)
+    animal = _owned_animal(user_id, farm_id, animal_id)
+    update = {}
+    for field, limit in (("name", 100), ("breed", 100), ("source", 100),
+                         ("identification_method", 60), ("mother_tag", 80),
+                         ("father_tag", 80), ("notes", 1000)):
+        if field in data:
+            update[field] = _text(data, field, False, limit)
+    if "animal_tag" in data:
+        tag = _text(data, "animal_tag", True, 80).upper()
+        duplicate = collection(ANIMALS).find_one({
+            "_id": {"$ne": animal["_id"]}, "owner_user_id": str(user_id),
+            "farm_id": str(farm_id), "animal_tag": tag, "status": {"$ne": "deleted"},
+        })
+        if duplicate:
+            raise APIError("That animal tag is already registered on this farm.", 409, "animal_tag_exists")
+        update["animal_tag"] = tag
+    if "sex" in data:
+        sex = _text(data, "sex", True, 12).lower()
+        if sex not in {"female", "male", "unknown"}:
+            raise APIError("sex must be female, male or unknown.", 422, "animal_sex_invalid")
+        update["sex"] = sex
+    for field in ("birth_date", "acquired_on"):
+        if field in data:
+            value = _text(data, field, False, 40)
+            if value:
+                try:
+                    datetime.fromisoformat(value.replace("Z", "+00:00"))
+                except ValueError:
+                    raise APIError(f"{field} must be an ISO date or timestamp.", 422, "animal_date_invalid")
+            update[field] = value or None
+    if "weight_kg" in data:
+        update["weight_kg"] = _number(data, "weight_kg", False, 0.001)
+    if "status" in data:
+        status = _text(data, "status", True, 20).lower()
+        if status not in {"active", "sold", "deceased", "transferred"}:
+            raise APIError("Choose active, sold, deceased or transferred.", 422, "animal_status_invalid")
+        update["status"] = status
+    if not update:
+        raise APIError("No valid animal fields were supplied.", 422, "empty_animal_update")
+    update["updated_at"] = _now()
+    updated = collection(ANIMALS).find_one_and_update(
+        {"_id": animal["_id"], "owner_user_id": str(user_id), "farm_id": str(farm_id)},
+        {"$set": update}, return_document=True,
+    )
+    return services.serialise(updated)
 
 
 def create_plot_record(user_id, farm_id, data):
@@ -756,6 +869,31 @@ def list_livestock(farm_id):
 def patch_livestock_group(farm_id, group_id):
     updated = update_livestock_group_record(str(current_user_id()), farm_id, group_id, _body())
     return ok(updated, "Livestock group updated.")
+
+
+@shamba_operations_bp.get("/farms/<farm_id>/livestock/<group_id>/animals")
+@require_authenticated
+def list_livestock_animals(farm_id, group_id):
+    user_id = str(current_user_id())
+    _farm(user_id, farm_id)
+    _owned_livestock(user_id, farm_id, group_id)
+    items = list(collection(ANIMALS).find({
+        "owner_user_id": user_id, "farm_id": str(farm_id), "group_id": str(group_id),
+        "status": {"$ne": "deleted"},
+    }).sort("created_at", -1).limit(1000))
+    return ok(services.serialise_many(items))
+
+
+@shamba_operations_bp.post("/farms/<farm_id>/livestock/<group_id>/animals")
+@require_authenticated
+def create_livestock_animal(farm_id, group_id):
+    return created(create_livestock_animal_record(str(current_user_id()), farm_id, group_id, _body()), "Animal registered.")
+
+
+@shamba_operations_bp.patch("/farms/<farm_id>/animals/<animal_id>")
+@require_authenticated
+def update_livestock_animal(farm_id, animal_id):
+    return ok(update_livestock_animal_record(str(current_user_id()), farm_id, animal_id, _body()), "Animal record updated.")
 
 
 @shamba_operations_bp.get("/farms/<farm_id>/livestock/<group_id>/production")
