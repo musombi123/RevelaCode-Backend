@@ -305,24 +305,17 @@ def crop_payload(data):
             data, "season", False, 80
         ),
         "area": _number(data, "area", False),
-        "area_unit": _text(
-            data, "area_unit", False, 30
-        ) or "acres",
-        "planting_date": _text(
-            data, "planting_date", False, 40
-        ),
-        "expected_harvest_date": _text(
-            data,
-            "expected_harvest_date",
-            False,
-            40,
-        ),
-        "status": _text(
-            data, "status", False, 40
-        ) or "growing",
-        "notes": _text(
-            data, "notes", False, 1000
-        ),
+        "area_unit": _text(data, "area_unit", False, 30) or "acres",
+        "plot_id": _text(data, "plot_id", False, 80) or None,
+        "planting_date": _text(data, "planting_date", False, 40),
+        "expected_harvest_date": _text(data, "expected_harvest_date", False, 40),
+        "planting_method": _text(data, "planting_method", False, 80),
+        "seed_quantity": _number(data, "seed_quantity", False),
+        "seed_unit": _text(data, "seed_unit", False, 30) or "kg",
+        "expected_yield": _number(data, "expected_yield", False),
+        "expected_yield_unit": _text(data, "expected_yield_unit", False, 30) or "kg",
+        "status": _text(data, "status", False, 40) or "growing",
+        "notes": _text(data, "notes", False, 1000),
     }
 
 
