@@ -84,6 +84,23 @@ def test_calendar_create_and_list_are_scoped_to_authenticated_user(monkeypatch):
     assert client("another-user").get("/api/jumuiya/calendar/events").get_json()["data"]["events"] == []
 
 
+def test_calendar_list_survives_notification_store_failure_and_retries_reminder(monkeypatch):
+    store = FakeCollection()
+    monkeypatch.setattr(routes, "collection", lambda _name: store)
+    created = client().post("/api/jumuiya/calendar/events", json=payload())
+    assert created.status_code == 200
+
+    def unavailable_notification_store(*_args, **_kwargs):
+        raise RuntimeError("notification database unavailable")
+
+    monkeypatch.setattr(routes, "notify", unavailable_notification_store)
+    listed = client().get("/api/jumuiya/calendar/events")
+
+    assert listed.status_code == 200
+    saved = next(iter(store.rows.values()))
+    assert "reminder_sent_at" not in saved
+
+
 def test_calendar_rejects_invalid_time_range(monkeypatch):
     store = FakeCollection()
     monkeypatch.setattr(routes, "collection", lambda _name: store)
