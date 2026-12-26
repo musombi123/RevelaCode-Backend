@@ -83,6 +83,22 @@ class OfflineSyncContractTests(unittest.TestCase):
         with self.assertRaisesRegex(OfflineSyncValidationError, "crop_id is required"):
             _apply_event("owner-01", event)
 
+    def test_shamba_crop_lifecycle_append_uses_shared_farm_scoped_service(self):
+        event = _normalise_item(self.event(
+            module="shamba",
+            entity="crop_lifecycle",
+            operation="append",
+            record={"farm_id": "farm-01", "crop_id": "crop-01", "stage": "planting", "notes": "North plot"},
+            business_id="",
+        ), "device-01")
+        with patch.object(operations, "record_crop_lifecycle", return_value={"id": "journey-01"}) as record_stage:
+            result = _apply_event("owner-01", event)
+        self.assertEqual(result, {"id": "journey-01"})
+        record_stage.assert_called_once_with(
+            "owner-01", "farm-01", "crop-01",
+            {"crop_id": "crop-01", "stage": "planting", "notes": "North plot"},
+        )
+
     def test_shamba_livestock_production_requires_group_reference(self):
         event = _normalise_item(self.event(
             module="shamba",
