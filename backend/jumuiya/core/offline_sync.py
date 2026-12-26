@@ -175,6 +175,11 @@ def _apply_event(user_id: str, item: Mapping[str, Any]) -> Any:
             return operations.create_livestock_group_record(user_id, farm_id, record)
         if entity == "livestock_group" and operation == "update":
             return operations.update_livestock_group_record(user_id, farm_id, item["record_id"], record)
+        if entity == "livestock_animal" and operation in {"create", "append"}:
+            group_id = str(record.get("group_id") or "").strip()
+            if not group_id:
+                raise OfflineSyncValidationError("group_id is required for an individual livestock animal.")
+            return operations.create_livestock_animal_record(user_id, farm_id, group_id, record)
         if entity == "livestock_production" and operation in {"create", "append"}:
             group_id = str(record.get("group_id") or "").strip()
             if not group_id:
