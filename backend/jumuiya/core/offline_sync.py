@@ -152,14 +152,43 @@ def _apply_event(user_id: str, item: Mapping[str, Any]) -> Any:
 
     if module == "shamba":
         from backend.jumuiya.shamba import schemas, services
+        from backend.jumuiya.shamba import operations
 
         farm_id = str(record.pop("farm_id", "") or "").strip()
         if not farm_id:
             raise OfflineSyncValidationError("farm_id is required for Shamba offline records.")
+
+        if entity == "plot" and operation == "create":
+            return operations.create_plot_record(user_id, farm_id, record)
+        if entity == "plot" and operation == "update":
+            return operations.update_plot_record(user_id, farm_id, item["record_id"], record)
         if entity == "crop" and operation == "create":
             return services.create_crop(user_id, farm_id, schemas.crop_payload(record))
         if entity == "crop" and operation == "update":
             return services.update_crop(user_id, farm_id, item["record_id"], schemas.crop_payload(record))
+        if entity == "crop_lifecycle" and operation in {"create", "append"}:
+            crop_id = str(record.get("crop_id") or "").strip()
+            if not crop_id:
+                raise OfflineSyncValidationError("crop_id is required for a crop lifecycle event.")
+            return operations.record_crop_lifecycle(user_id, farm_id, crop_id, record)
+        if entity == "livestock_group" and operation == "create":
+            return operations.create_livestock_group_record(user_id, farm_id, record)
+        if entity == "livestock_group" and operation == "update":
+            return operations.update_livestock_group_record(user_id, farm_id, item["record_id"], record)
+        if entity == "livestock_production" and operation in {"create", "append"}:
+            group_id = str(record.get("group_id") or "").strip()
+            if not group_id:
+                raise OfflineSyncValidationError("group_id is required for livestock production.")
+            return operations.create_livestock_production_record(user_id, farm_id, group_id, record)
+        if entity == "veterinary_record" and operation in {"create", "append"}:
+            group_id = str(record.get("group_id") or "").strip()
+            if not group_id:
+                raise OfflineSyncValidationError("group_id is required for veterinary records.")
+            return operations.create_veterinary_record(user_id, farm_id, group_id, record)
+        if entity == "farm_task" and operation == "create":
+            return operations.create_farm_task_record(user_id, farm_id, record)
+        if entity == "farm_task" and operation == "update":
+            return operations.update_farm_task_record(user_id, farm_id, item["record_id"], record)
         if entity == "soil_test" and operation in {"create", "append"}:
             return services.create_soil_test(user_id, farm_id, schemas.soil_test_payload(record))
         if entity == "activity" and operation in {"create", "append"}:
