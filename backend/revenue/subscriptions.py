@@ -1044,13 +1044,17 @@ def _storage_snapshot(user_id):
     mode = str(preference.get("mode") or "local").strip().lower()
     if mode not in {"local", "cloud", "hybrid"}:
         mode = "local"
-    if quota_gb <= 0 and mode != "local":
+    provider_configured = False
+    cloud_entitled = quota_gb > 0
+    cloud_available = cloud_entitled and provider_configured
+    if not cloud_available and mode != "local":
         mode = "local"
     return {
         "mode": mode,
         "local_storage_available": True,
-        "cloud_storage_available": quota_gb > 0,
-        "hybrid_storage_available": quota_gb > 0,
+        "cloud_storage_entitled": cloud_entitled,
+        "cloud_storage_available": cloud_available,
+        "hybrid_storage_available": cloud_available,
         "cloud_quota_gb": quota_gb,
         "cloud_quota_bytes": quota_gb * 1024 * 1024 * 1024,
         "subscription_plan": subscription.get("plan_code") if subscription else None,
@@ -1079,8 +1083,10 @@ def revenue_storage_update():
         return _error("Storage mode must be local, cloud or hybrid.", 400, "invalid_storage_mode")
     user_id = str(current_user_id())
     snapshot = _storage_snapshot(user_id)
-    if mode in {"cloud", "hybrid"} and not snapshot["cloud_storage_available"]:
+    if mode in {"cloud", "hybrid"} and not snapshot["cloud_storage_entitled"]:
         return _error("An active RevelaAI plan with cloud-storage capacity is required.", 403, "cloud_storage_entitlement_required")
+    if mode in {"cloud", "hybrid"} and not snapshot["cloud_storage_available"]:
+        return _error("Cloud storage is not operational yet. Local storage remains available while private object storage is configured.", 503, "cloud_storage_provider_not_configured")
     now = now_utc()
     collection(STORAGE_PREFERENCES_COLLECTION).update_one(
         {"user_id": user_id},
