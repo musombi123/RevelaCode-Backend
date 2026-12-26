@@ -329,10 +329,7 @@ def storage_upload_file():
         raise
     except Exception as exc:
         if public_id and resource_type:
-            try:
-                uploader.destroy(public_id, resource_type=resource_type, type="authenticated", invalidate=True)
-            except Exception:
-                pass
+            _destroy_cloud_asset(public_id, resource_type, delivery_type)
         if reserved_bytes:
             _release_quota(user_id, reserved_bytes)
         raise APIError("The private cloud upload failed. No cloud file was registered.", 502, "storage_upload_failed") from exc
