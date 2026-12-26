@@ -738,6 +738,7 @@ def share_shamba_media_to_community(farm_id, file_id):
                 "secure_url": secure_url,
                 "public_id": public_id,
                 "resource_type": resource_type,
+                "delivery_type": str(media.get("delivery_type") or "upload"),
                 "created_at": datetime.now(timezone.utc),
                 "source_shamba_media_id": str(media_id),
                 "source_farm_id": str(farm_id),
@@ -748,6 +749,17 @@ def share_shamba_media_to_community(farm_id, file_id):
             community_document["_id"] = inserted.inserted_id
             community_media = community_document
             inserted_community_media = True
+        else:
+            # Refresh the signed URL so a previously created Community media
+            # reference follows the current Shamba delivery policy.
+            community_media_collection.update_one(
+                {"_id": community_media["_id"], "uploaded_by_user_id": user_id},
+                {"$set": {
+                    "secure_url": secure_url,
+                    "delivery_type": str(media.get("delivery_type") or "upload"),
+                }},
+            )
+            community_media["secure_url"] = secure_url
 
         from backend.jumuiya.community import schemas as community_schemas
         from backend.jumuiya.community import services as community_services
