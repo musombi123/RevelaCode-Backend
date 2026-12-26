@@ -459,7 +459,8 @@ def update_livestock_animal_record(user_id, farm_id, animal_id, data):
     update = {}
     for field, limit in (("name", 100), ("breed", 100), ("source", 100),
                          ("identification_method", 60), ("mother_tag", 80),
-                         ("father_tag", 80), ("notes", 1000)):
+                         ("father_tag", 80), ("notes", 1000), ("description", 1200)):
+
         if field in data:
             update[field] = _text(data, field, False, limit)
     if "animal_tag" in data:
@@ -485,6 +486,25 @@ def update_livestock_animal_record(user_id, farm_id, animal_id, data):
                 except ValueError:
                     raise APIError(f"{field} must be an ISO date or timestamp.", 422, "animal_date_invalid")
             update[field] = value or None
+    if "marketplace" in data:
+        marketplace = data.get("marketplace")
+        if not isinstance(marketplace, dict):
+            raise APIError("marketplace must be an object.", 422, "animal_marketplace_invalid")
+        visibility = str(marketplace.get("visibility") or "private").lower()
+        if visibility not in {"private", "farm", "market"}:
+            raise APIError("Visibility must be private, farm or market.", 422, "animal_visibility_invalid")
+        approved = marketplace.get("farmer_approved") is True
+        if visibility == "market" and (not approved or not str(marketplace.get("contact_phone") or "").strip()):
+            raise APIError("Market publication requires explicit farmer approval and a contact phone.", 422, "animal_marketplace_consent_required")
+        update["marketplace"] = {
+            "visibility": visibility, "farmer_approved": approved if visibility == "market" else False,
+            "contact_name": str(marketplace.get("contact_name") or "")[:100],
+            "contact_phone": str(marketplace.get("contact_phone") or "")[:40],
+            "availability": str(marketplace.get("availability") or "")[:300],
+            "asking_price": _number(marketplace, "asking_price", False, 0.01),
+            "currency": str(marketplace.get("currency") or "KES")[:8],
+            "approved_at": _now() if visibility == "market" and approved else None,
+        }
     if "weight_kg" in data:
         update["weight_kg"] = _number(data, "weight_kg", False, 0.001)
     if "status" in data:
