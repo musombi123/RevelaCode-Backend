@@ -126,29 +126,8 @@ def operations_overview(farm_id):
 @shamba_operations_bp.post("/farms/<farm_id>/plots")
 @require_authenticated
 def create_plot(farm_id):
-    user_id = str(current_user_id())
-    _farm(user_id, farm_id)
-    data = _body()
-    name = _text(data, "name", True, 100)
-    area = _number(data, "area", True, 0.000001)
-    unit = _text(data, "area_unit") or "acres"
-    if unit not in {"acres", "hectares", "square_metres"}:
-        raise APIError("area_unit must be acres, hectares or square_metres.", 422, "plot_area_unit_invalid")
-    now = _now()
-    document = {
-        "owner_user_id": user_id, "farm_id": str(farm_id), "name": name,
-        "code": _text(data, "code", False, 40), "area": area, "area_unit": unit,
-        "soil_type": _text(data, "soil_type", False, 80),
-        "water_source": _text(data, "water_source", False, 100),
-        "latitude": _number(data, "latitude", minimum=-90, maximum=90),
-        "longitude": _number(data, "longitude", minimum=-180, maximum=180),
-        "notes": _text(data, "notes", False, 1000), "status": "active",
-        "created_at": now, "updated_at": now,
-    }
-    result = collection(PLOTS).insert_one(document)
-    document["_id"] = result.inserted_id
-    services.log_action(user_id, "shamba_plot_created", {"farm_id": str(farm_id), "plot_id": str(result.inserted_id)})
-    return created(services.serialise(document), "Farm plot created.")
+    document = create_plot_record(str(current_user_id()), farm_id, _body())
+    return created(document, "Farm plot created.")
 
 
 @shamba_operations_bp.post("/farms/<farm_id>/livestock")
@@ -428,6 +407,35 @@ def create_livestock_group_record(user_id, farm_id, data):
     return services.serialise(document)
 
 
+def update_livestock_group_record(user_id, farm_id, group_id, data):
+    _farm(user_id, farm_id)
+    group = _owned_livestock(user_id, farm_id, group_id)
+    update = {}
+    for field, limit in (("name", 100), ("breed", 100), ("production_unit", 40), ("production_notes", 500), ("housing_type", 80), ("notes", 1000)):
+        if field in data:
+            update[field] = _text(data, field, field == "name", limit)
+    if "count" in data:
+        count = _number(data, "count", True, 1)
+        if not count.is_integer():
+            raise APIError("count must be a whole number of animals.", 422, "livestock_count_invalid")
+        update["count"] = int(count)
+    if "status" in data:
+        status = _text(data, "status", True, 20).lower()
+        if status not in {"active", "inactive", "archived"}:
+            raise APIError("Choose active, inactive or archived.", 422, "livestock_status_invalid")
+        update["status"] = status
+    if not update:
+        raise APIError("No valid livestock fields were supplied.", 422, "empty_livestock_update")
+    updated = collection(LIVESTOCK).find_one_and_update(
+        {"_id": group["_id"], "owner_user_id": str(user_id), "farm_id": str(farm_id)},
+        {"$set": {**update, "updated_at": _now()}},
+        return_document=True,
+    )
+    if not updated:
+        raise APIError("Livestock group not found.", 404, "livestock_group_not_found")
+    return services.serialise(updated)
+
+
 def _create_calendar_reminder(user_id, title, description, when, reminder_minutes=15, all_day=False):
     if when is None:
         return None
@@ -641,6 +649,26 @@ def list_plots(farm_id):
     return ok(_list(PLOTS, user_id, farm_id))
 
 
+@shamba_operations_bp.get("/farms/<farm_id>/plots/<plot_id>")
+@require_authenticated
+def get_plot(farm_id, plot_id):
+    user_id = str(current_user_id())
+    _farm(user_id, farm_id)
+    plot = services.serialise(_owned_plot(user_id, farm_id, plot_id))
+    crops = [crop for crop in services.list_crops(user_id, farm_id) if str(crop.get("plot_id") or "") == str(plot_id)]
+    return ok({"plot": plot, "crops": crops, "crop_count": len(crops)})
+
+
+@shamba_operations_bp.get("/farms/<farm_id>/plots/<plot_id>/crops")
+@require_authenticated
+def list_plot_crops(farm_id, plot_id):
+    user_id = str(current_user_id())
+    _farm(user_id, farm_id)
+    _owned_plot(user_id, farm_id, plot_id)
+    crops = [crop for crop in services.list_crops(user_id, farm_id) if str(crop.get("plot_id") or "") == str(plot_id)]
+    return ok(crops)
+
+
 @shamba_operations_bp.patch("/farms/<farm_id>/plots/<plot_id>")
 @require_authenticated
 def patch_plot(farm_id, plot_id):
@@ -664,31 +692,8 @@ def list_livestock(farm_id):
 @shamba_operations_bp.patch("/farms/<farm_id>/livestock/<group_id>")
 @require_authenticated
 def patch_livestock_group(farm_id, group_id):
-    user_id = str(current_user_id())
-    _farm(user_id, farm_id)
-    group = _owned_livestock(user_id, farm_id, group_id)
-    data = _body()
-    update = {}
-    for field, limit in (("name", 100), ("breed", 100), ("production_unit", 40), ("production_notes", 500), ("housing_type", 80), ("notes", 1000)):
-        if field in data:
-            update[field] = _text(data, field, field == "name", limit)
-    if "count" in data:
-        count = _number(data, "count", True, 1)
-        if not count.is_integer():
-            raise APIError("count must be a whole number of animals.", 422, "livestock_count_invalid")
-        update["count"] = int(count)
-    if "status" in data:
-        status = _text(data, "status", True, 20).lower()
-        if status not in {"active", "inactive", "archived"}:
-            raise APIError("Choose active, inactive or archived.", 422, "livestock_status_invalid")
-        update["status"] = status
-    if not update:
-        raise APIError("No valid livestock fields were supplied.", 422, "empty_livestock_update")
-    updated = collection(LIVESTOCK).find_one_and_update(
-        {"_id": group["_id"], "owner_user_id": user_id, "farm_id": str(farm_id)},
-        {"$set": {**update, "updated_at": _now()}}, return_document=True,
-    )
-    return ok(services.serialise(updated), "Livestock group updated.")
+    updated = update_livestock_group_record(str(current_user_id()), farm_id, group_id, _body())
+    return ok(updated, "Livestock group updated.")
 
 
 @shamba_operations_bp.get("/farms/<farm_id>/livestock/<group_id>/production")

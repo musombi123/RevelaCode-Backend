@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
+
+from backend.jumuiya.core.offline_sync import _apply_event
+from backend.jumuiya.shamba import operations
 
 from backend.jumuiya.core.offline_sync import (
     OfflineSyncValidationError,
@@ -51,6 +55,44 @@ class OfflineSyncContractTests(unittest.TestCase):
     def test_unsupported_module_is_rejected(self):
         with self.assertRaises(OfflineSyncValidationError):
             _normalise_item(self.event(module="faith"), "device-01")
+
+    def test_shamba_plot_create_dispatches_to_farm_scoped_plot_service(self):
+        event = _normalise_item(self.event(
+            module="shamba",
+            entity="plot",
+            operation="create",
+            record={"farm_id": "farm-01", "name": "North field", "area": 2.5, "area_unit": "acres"},
+            business_id="",
+        ), "device-01")
+        with patch.object(operations, "create_plot_record", return_value={"id": "plot-01"}) as create_plot:
+            result = _apply_event("owner-01", event)
+        self.assertEqual(result, {"id": "plot-01"})
+        create_plot.assert_called_once_with(
+            "owner-01", "farm-01",
+            {"name": "North field", "area": 2.5, "area_unit": "acres"},
+        )
+
+    def test_shamba_crop_lifecycle_requires_crop_reference(self):
+        event = _normalise_item(self.event(
+            module="shamba",
+            entity="crop_lifecycle",
+            operation="append",
+            record={"farm_id": "farm-01", "stage": "planting"},
+            business_id="",
+        ), "device-01")
+        with self.assertRaisesRegex(OfflineSyncValidationError, "crop_id is required"):
+            _apply_event("owner-01", event)
+
+    def test_shamba_livestock_production_requires_group_reference(self):
+        event = _normalise_item(self.event(
+            module="shamba",
+            entity="livestock_production",
+            operation="append",
+            record={"farm_id": "farm-01", "record_type": "milk", "quantity": 12, "recorded_at": "2026-12-26T08:00:00Z"},
+            business_id="",
+        ), "device-01")
+        with self.assertRaisesRegex(OfflineSyncValidationError, "group_id is required"):
+            _apply_event("owner-01", event)
 
 
 if __name__ == "__main__":
