@@ -197,3 +197,18 @@ def test_admin_created_plan_preserves_term_duration_and_storage_quota(monkeypatc
     plan = next(item for item in plans.list_plans() if item["code"] == "custom_ai_term")
     assert plan["duration_days"] == 90
     assert plan["storage_quota_gb"] == 25
+
+
+
+def test_paid_community_term_plan_is_rejected():
+    with pytest.raises(ValueError, match="Community is permanently free"):
+        admin_routes._validate_plan_values({
+            "code": "community_term",
+            "name": "Community Term",
+            "hub": "community",
+            "amount": "100",
+            "interval": "term",
+            "duration_days": 120,
+            "status": "proposed",
+            "features": ["Community access"],
+        }, creating=True)
