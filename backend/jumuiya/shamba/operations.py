@@ -100,6 +100,9 @@ def operations_overview(farm_id):
     crops = services.list_crops(user_id, farm_id)
     production = _list(LIVESTOCK_PRODUCTION, user_id, farm_id, 200)
     veterinary = _list(VETERINARY, user_id, farm_id, 200)
+    crop_journey = services.serialise_many(list(collection("jumuiya_shamba_crop_journey").find({
+        "owner_user_id": user_id, "farm_id": str(farm_id)
+    }).sort("recorded_at", -1).limit(500)))
     totals = list(collection(LEDGER).aggregate([
         {"$match": {"owner_user_id": user_id, "farm_id": str(farm_id)}},
         {"$group": {
@@ -112,7 +115,7 @@ def operations_overview(farm_id):
     expenses = float((totals[0] if totals else {}).get("expenses") or 0)
     return ok({
         "farm": farm, "plots": plots, "crops": crops, "livestock": livestock,
-        "production": production, "veterinary": veterinary, "tasks": tasks,
+        "production": production, "veterinary": veterinary, "crop_journey": crop_journey, "tasks": tasks,
         "ledger": ledger, "summary": {
             "plot_count": len(plots), "crop_count": len(crops),
             "livestock_groups": len(livestock),
