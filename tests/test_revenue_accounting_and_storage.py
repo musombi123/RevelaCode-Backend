@@ -177,3 +177,23 @@ def test_storage_snapshot_does_not_enable_cloud_without_quota(monkeypatch):
     assert snapshot["cloud_storage_entitled"] is False
     assert snapshot["cloud_storage_available"] is False
     assert snapshot["cloud_quota_gb"] == 0
+
+
+
+def test_admin_created_plan_preserves_term_duration_and_storage_quota(monkeypatch):
+    monkeypatch.setattr(plans, "_load_overrides", lambda: {
+        "custom_ai_term": {
+            "code": "custom_ai_term",
+            "name": "Custom AI Term",
+            "hub": "smart_ai",
+            "amount": "999.00",
+            "interval": "term",
+            "duration_days": 90,
+            "storage_quota_gb": 25,
+            "status": "proposed",
+            "features": ["Custom AI access"],
+        }
+    })
+    plan = next(item for item in plans.list_plans() if item["code"] == "custom_ai_term")
+    assert plan["duration_days"] == 90
+    assert plan["storage_quota_gb"] == 25
