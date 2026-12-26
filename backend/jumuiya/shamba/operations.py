@@ -724,10 +724,16 @@ def create_livestock_production_record(user_id, farm_id, group_id, data):
         raise APIError("animal_count must be a whole number.", 422, "animal_count_invalid")
     recorded_at = _parse_when(data.get("recorded_at"), "recorded_at", True)
     default_unit = {"milk": "litres", "eggs": "eggs", "feed": "kg", "weight": "kg", "mortality": "animals", "birth": "animals", "hatch": "chicks"}.get(record_type, "units")
+    animal_id = _text(data, "animal_id", False, 80)
+    animal = _owned_animal(user_id, farm_id, animal_id) if animal_id else None
+    if animal and str(animal.get("group_id")) != str(group_id):
+        raise APIError("The selected animal does not belong to this livestock group.", 422, "animal_group_mismatch")
     now = _now()
     document = {
         "owner_user_id": str(user_id), "farm_id": str(farm_id), "group_id": str(group_id),
         "group_name": group.get("name") or "", "livestock_category": category,
+        "animal_id": str(animal["_id"]) if animal else None,
+        "animal_tag": animal.get("animal_tag") if animal else _text(data, "animal_ref", False, 80),
         "record_type": record_type, "quantity": quantity, "unit": _text(data, "unit") or default_unit,
         "animal_count": int(animal_count) if animal_count is not None else None,
         "animal_ref": _text(data, "animal_ref", False, 80),
@@ -749,10 +755,16 @@ def create_veterinary_record(user_id, farm_id, group_id, data):
     occurred_at = _parse_when(data.get("occurred_at"), "occurred_at", True)
     next_due_raw = _text(data, "next_due_at", False, 40)
     next_due = _parse_when(next_due_raw, "next_due_at") if next_due_raw else None
+    animal_id = _text(data, "animal_id", False, 80)
+    animal = _owned_animal(user_id, farm_id, animal_id) if animal_id else None
+    if animal and str(animal.get("group_id")) != str(group_id):
+        raise APIError("The selected animal does not belong to this livestock group.", 422, "animal_group_mismatch")
     now = _now()
     document = {
         "owner_user_id": str(user_id), "farm_id": str(farm_id), "group_id": str(group_id),
         "group_name": group.get("name") or "", "livestock_category": group.get("category"),
+        "animal_id": str(animal["_id"]) if animal else None,
+        "animal_tag": animal.get("animal_tag") if animal else _text(data, "animal_ref", False, 80),
         "record_type": record_type, "animal_ref": _text(data, "animal_ref", False, 80),
         "diagnosis": _text(data, "diagnosis", False, 500),
         "treatment": _text(data, "treatment", False, 1000),
