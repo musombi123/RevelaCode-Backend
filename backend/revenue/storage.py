@@ -126,6 +126,27 @@ def _release_quota(user_id, size_bytes):
     )
 
 
+def _destroy_cloud_asset(public_id, resource_type, delivery_type="authenticated"):
+    """Best-effort cleanup across delivery types if a provider response is malformed."""
+    candidates = []
+    for candidate in (delivery_type, "authenticated", "private", "upload"):
+        if candidate in {"authenticated", "private", "upload"} and candidate not in candidates:
+            candidates.append(candidate)
+    for candidate in candidates:
+        try:
+            result = uploader.destroy(
+                public_id,
+                resource_type=resource_type,
+                type=candidate,
+                invalidate=True,
+            )
+            if str(result.get("result") or "").lower() == "ok":
+                return True
+        except Exception:
+            continue
+    return False
+
+
 def _validate_file(path, filename):
     extension = Path(filename).suffix.lower()
     if extension in IMAGE_EXTENSIONS:
@@ -229,6 +250,7 @@ def storage_upload_file():
     temp_path = None
     public_id = None
     resource_type = None
+    delivery_type = "authenticated"
     reserved_bytes = 0
     try:
         with tempfile.NamedTemporaryFile(prefix="revelacode-private-", suffix=Path(filename).suffix.lower(), delete=False) as temporary:
@@ -262,9 +284,10 @@ def storage_upload_file():
             use_filename=False,
         )
         cloud_public_id = str(result.get("public_id") or "")
+        delivery_type = str(result.get("type") or "authenticated").lower()
         if cloud_public_id:
             public_id = cloud_public_id
-        if not cloud_public_id or str(result.get("type") or "").lower() != "authenticated":
+        if not cloud_public_id or delivery_type != "authenticated":
             raise APIError("The private storage provider did not confirm authenticated asset delivery.", 502, "storage_provider_invalid_response")
 
         actual_size = int(result.get("bytes") or total_bytes)
@@ -284,7 +307,7 @@ def storage_upload_file():
             "provider": "cloudinary",
             "public_id": cloud_public_id,
             "resource_type": resource_type,
-            "delivery_type": "authenticated",
+            "delivery_type": delivery_type,
             "created_at": _now(),
         }
         if result.get("asset_id"):
@@ -300,10 +323,7 @@ def storage_upload_file():
         }), 201
     except APIError:
         if public_id and resource_type:
-            try:
-                uploader.destroy(public_id, resource_type=resource_type, type="authenticated", invalidate=True)
-            except Exception:
-                pass
+            _destroy_cloud_asset(public_id, resource_type, delivery_type)
         if reserved_bytes:
             _release_quota(user_id, reserved_bytes)
         raise
