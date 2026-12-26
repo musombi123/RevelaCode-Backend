@@ -475,7 +475,9 @@ def get_farmer():
 SHAMBA_RECORD_MEDIA_COLLECTION = "jumuiya_shamba_record_media"
 SHAMBA_RECORD_MEDIA_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 SHAMBA_RECORD_MEDIA_DOCUMENT_EXTENSIONS = {".pdf"}
+SHAMBA_RECORD_MEDIA_VIDEO_EXTENSIONS = {".mp4", ".mov", ".m4v", ".webm"}
 SHAMBA_RECORD_MEDIA_MAX_BYTES = 25 * 1024 * 1024
+SHAMBA_RECORD_MEDIA_VIDEO_MAX_BYTES = 50 * 1024 * 1024
 
 
 def _configure_shamba_cloudinary():
@@ -537,11 +539,14 @@ def upload_shamba_record_media(farm_id, entity_type, entity_id):
     if extension in SHAMBA_RECORD_MEDIA_IMAGE_EXTENSIONS:
         kind, resource_type = "image", "image"
         max_bytes = 12 * 1024 * 1024
+    elif extension in SHAMBA_RECORD_MEDIA_VIDEO_EXTENSIONS:
+        kind, resource_type = "video", "video"
+        max_bytes = SHAMBA_RECORD_MEDIA_VIDEO_MAX_BYTES
     elif extension in SHAMBA_RECORD_MEDIA_DOCUMENT_EXTENSIONS:
         kind, resource_type = "document", "raw"
         max_bytes = 25 * 1024 * 1024
     else:
-        raise APIError("Supported Shamba files are JPG, PNG, WebP, GIF and PDF.", 422, "unsupported_media_type")
+        raise APIError("Supported Shamba files are JPG, PNG, WebP, GIF, MP4, MOV, M4V, WebM and PDF.", 422, "unsupported_media_type")
     if request.content_length and request.content_length > max_bytes + 1024 * 1024:
         raise APIError("The uploaded file is too large.", 413, "media_file_too_large")
     _configure_shamba_cloudinary()
@@ -628,6 +633,47 @@ def list_shamba_record_media(farm_id, entity_type, entity_id):
     return ok([_shamba_media_response(item) for item in items])
 
 
+
+@shamba_bp.get("/operations/farms/<farm_id>/media/<file_id>/reju-download")
+@require_authenticated
+@require_farm_rights_review
+def download_shamba_media_with_reju_watermark(farm_id, file_id):
+    """Return a Cloudinary delivery URL branded with the ReJu watermark."""
+    user_id = str(current_user_id())
+    try:
+        media_id = ObjectId(str(file_id))
+    except (InvalidId, TypeError, ValueError):
+        raise APIError("Invalid attachment identifier.", 400, "shamba_media_id_invalid")
+    item = collection(SHAMBA_RECORD_MEDIA_COLLECTION).find_one({
+        "_id": media_id, "uploaded_by_user_id": user_id,
+        "farm_id": str(farm_id), "kind": {"$in": ["image", "video"]},
+    })
+    if not item:
+        raise APIError("Photo or video not found in this farm.", 404, "shamba_media_not_found")
+    _configure_shamba_cloudinary()
+    resource_type = str(item.get("resource_type") or item.get("kind") or "image")
+    public_id = str(item.get("public_id") or "")
+    if not public_id:
+        raise APIError("Media provider reference is missing.", 422, "shamba_media_reference_missing")
+    try:
+        branded_url, _ = cloudinary.utils.cloudinary_url(
+            public_id,
+            resource_type=resource_type,
+            secure=True,
+            sign_url=True,
+            transformation=[
+                {"overlay": "text:Arial_44_bold:ReJu", "gravity": "south_east",
+                 "x": 28, "y": 24, "color": "#FFFFFF", "opacity": 78,
+                 "background": "black"},
+                {"flags": "attachment"},
+            ],
+        )
+    except Exception as exc:
+        raise APIError("Unable to prepare the ReJu-branded media download.", 502, "reju_watermark_failed") from exc
+    if not str(branded_url).startswith("https://"):
+        raise APIError("Media provider returned an invalid download URL.", 502, "reju_watermark_invalid_url")
+    return ok({"download_url": branded_url, "watermark": "ReJu", "file_name": item.get("file_name", "ReJu-farm-media")})
+ 
 @shamba_bp.get("/operations/farms/<farm_id>/media/<file_id>")
 @require_authenticated
 @require_farm_rights_review
