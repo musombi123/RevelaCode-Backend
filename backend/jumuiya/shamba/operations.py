@@ -126,29 +126,8 @@ def operations_overview(farm_id):
 @shamba_operations_bp.post("/farms/<farm_id>/plots")
 @require_authenticated
 def create_plot(farm_id):
-    user_id = str(current_user_id())
-    _farm(user_id, farm_id)
-    data = _body()
-    name = _text(data, "name", True, 100)
-    area = _number(data, "area", True, 0.000001)
-    unit = _text(data, "area_unit") or "acres"
-    if unit not in {"acres", "hectares", "square_metres"}:
-        raise APIError("area_unit must be acres, hectares or square_metres.", 422, "plot_area_unit_invalid")
-    now = _now()
-    document = {
-        "owner_user_id": user_id, "farm_id": str(farm_id), "name": name,
-        "code": _text(data, "code", False, 40), "area": area, "area_unit": unit,
-        "soil_type": _text(data, "soil_type", False, 80),
-        "water_source": _text(data, "water_source", False, 100),
-        "latitude": _number(data, "latitude", minimum=-90, maximum=90),
-        "longitude": _number(data, "longitude", minimum=-180, maximum=180),
-        "notes": _text(data, "notes", False, 1000), "status": "active",
-        "created_at": now, "updated_at": now,
-    }
-    result = collection(PLOTS).insert_one(document)
-    document["_id"] = result.inserted_id
-    services.log_action(user_id, "shamba_plot_created", {"farm_id": str(farm_id), "plot_id": str(result.inserted_id)})
-    return created(services.serialise(document), "Farm plot created.")
+    document = create_plot_record(str(current_user_id()), farm_id, _body())
+    return created(document, "Farm plot created.")
 
 
 @shamba_operations_bp.post("/farms/<farm_id>/livestock")
@@ -639,6 +618,26 @@ def list_plots(farm_id):
     user_id = str(current_user_id())
     _farm(user_id, farm_id)
     return ok(_list(PLOTS, user_id, farm_id))
+
+
+@shamba_operations_bp.get("/farms/<farm_id>/plots/<plot_id>")
+@require_authenticated
+def get_plot(farm_id, plot_id):
+    user_id = str(current_user_id())
+    _farm(user_id, farm_id)
+    plot = services.serialise(_owned_plot(user_id, farm_id, plot_id))
+    crops = [crop for crop in services.list_crops(user_id, farm_id) if str(crop.get("plot_id") or "") == str(plot_id)]
+    return ok({"plot": plot, "crops": crops, "crop_count": len(crops)})
+
+
+@shamba_operations_bp.get("/farms/<farm_id>/plots/<plot_id>/crops")
+@require_authenticated
+def list_plot_crops(farm_id, plot_id):
+    user_id = str(current_user_id())
+    _farm(user_id, farm_id)
+    _owned_plot(user_id, farm_id, plot_id)
+    crops = [crop for crop in services.list_crops(user_id, farm_id) if str(crop.get("plot_id") or "") == str(plot_id)]
+    return ok(crops)
 
 
 @shamba_operations_bp.patch("/farms/<farm_id>/plots/<plot_id>")
