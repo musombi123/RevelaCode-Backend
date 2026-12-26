@@ -693,6 +693,8 @@ def activate_verified_payment(event, plan_override=None):
             applied_subscription["receipt"] = received_receipt[:128]
         try:
             _record_confirmed_revenue_transaction(canonical_event, plan, applied_subscription)
+            from backend.revenue.accounting import post_subscription_payment
+            post_subscription_payment(canonical_event, plan, applied_subscription)
         except Exception:
             current_app.logger.exception("Verified payment could not be reconciled into the revenue ledger")
             return _error("Payment was verified but the transaction history needs reconciliation. Retry status refresh; do not pay again.", 503, "revenue_ledger_reconciliation_pending")
@@ -737,6 +739,8 @@ def activate_verified_payment(event, plan_override=None):
                     return _error("The payment event is marked applied but its subscription record is missing. Support reconciliation is required.", 503, "subscription_record_missing")
                 try:
                     _record_confirmed_revenue_transaction(canonical_event, plan, applied_subscription)
+            from backend.revenue.accounting import post_subscription_payment
+            post_subscription_payment(canonical_event, plan, applied_subscription)
                 except Exception:
                     current_app.logger.exception("Verified payment could not be reconciled into the revenue ledger")
                     return _error("Payment was verified but the transaction history needs reconciliation. Retry status refresh; do not pay again.", 503, "revenue_ledger_reconciliation_pending")
@@ -791,6 +795,8 @@ def activate_verified_payment(event, plan_override=None):
     # marked complete. Retries can reconstruct the ledger entry from the snapshot.
     try:
         _record_confirmed_revenue_transaction(canonical_event, plan, subscription)
+        from backend.revenue.accounting import post_subscription_payment
+        post_subscription_payment(canonical_event, plan, subscription)
     except Exception:
         current_app.logger.exception("Subscription exists but verified payment ledger reconciliation failed")
         return _error("Payment was verified but the transaction history needs reconciliation. Retry status refresh; do not pay again.", 503, "revenue_ledger_reconciliation_pending")
