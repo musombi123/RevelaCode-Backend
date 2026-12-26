@@ -99,6 +99,22 @@ class OfflineSyncContractTests(unittest.TestCase):
             {"crop_id": "crop-01", "stage": "planting", "notes": "North plot"},
         )
 
+    def test_shamba_farm_ledger_append_uses_shared_farm_scoped_service(self):
+        event = _normalise_item(self.event(
+            module="shamba",
+            entity="farm_ledger",
+            operation="append",
+            record={"farm_id": "farm-01", "entry_type": "expense", "amount": 250, "category": "feed"},
+            business_id="",
+        ), "device-01")
+        with patch.object(operations, "create_farm_ledger_record", return_value={"id": "ledger-01"}) as create_entry:
+            result = _apply_event("owner-01", event)
+        self.assertEqual(result, {"id": "ledger-01"})
+        create_entry.assert_called_once_with(
+            "owner-01", "farm-01",
+            {"entry_type": "expense", "amount": 250, "category": "feed"},
+        )
+
     def test_shamba_livestock_production_requires_group_reference(self):
         event = _normalise_item(self.event(
             module="shamba",
