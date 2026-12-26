@@ -739,8 +739,8 @@ def activate_verified_payment(event, plan_override=None):
                     return _error("The payment event is marked applied but its subscription record is missing. Support reconciliation is required.", 503, "subscription_record_missing")
                 try:
                     _record_confirmed_revenue_transaction(canonical_event, plan, applied_subscription)
-            from backend.revenue.accounting import post_subscription_payment
-            post_subscription_payment(canonical_event, plan, applied_subscription)
+                    from backend.revenue.accounting import post_subscription_payment
+                    post_subscription_payment(canonical_event, plan, applied_subscription)
                 except Exception:
                     current_app.logger.exception("Verified payment could not be reconciled into the revenue ledger")
                     return _error("Payment was verified but the transaction history needs reconciliation. Retry status refresh; do not pay again.", 503, "revenue_ledger_reconciliation_pending")
