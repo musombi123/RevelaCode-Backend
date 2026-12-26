@@ -513,15 +513,34 @@ def _shamba_media_target(user_id, farm_id, entity_type, entity_id):
     return target
 
 
+def _shamba_media_delivery_url(document):
+    """Build a signed delivery URL for authenticated assets; retain legacy URLs."""
+    public_id = str(document.get("public_id") or "")
+    delivery_type = str(document.get("delivery_type") or "upload")
+    resource_type = str(document.get("resource_type") or document.get("kind") or "image")
+    if public_id and delivery_type == "authenticated":
+        _configure_shamba_cloudinary()
+        signed_url, _ = cloudinary.utils.cloudinary_url(
+            public_id,
+            resource_type=resource_type,
+            type="authenticated",
+            secure=True,
+            sign_url=True,
+        )
+        return signed_url
+    return str(document.get("secure_url") or "")
+
+
 def _shamba_media_response(document):
+    delivery_type = str(document.get("delivery_type") or "upload")
     return {
         "file_id": str(document["_id"]),
         "filename": document.get("file_name", "Farm attachment"),
         "content_type": document.get("mime_type", ""),
         "media_kind": document.get("kind", "image"),
         "size": int(document.get("size_bytes", 0) or 0),
-        "url": document.get("secure_url", ""),
-        "visibility": "private",
+        "url": _shamba_media_delivery_url(document),
+        "visibility": "private" if delivery_type == "authenticated" else "legacy_public_delivery",
         "uploaded_at": document.get("created_at").isoformat() if isinstance(document.get("created_at"), datetime) else None,
     }
 
@@ -585,8 +604,9 @@ def upload_shamba_record_media(farm_id, entity_type, entity_id):
                     raise APIError("The uploaded video content does not match its file extension.", 422, "invalid_video_file")
                 raise APIError("The selected file is not a valid PDF document.", 422, "invalid_pdf_file")
         cloud_result = uploader.upload(
-            temp_path, resource_type=resource_type, folder="revelacode/shamba",
-            public_id=uuid4().hex, overwrite=False, unique_filename=False, use_filename=False,
+            temp_path, resource_type=resource_type, type="authenticated",
+            folder="revelacode/shamba", public_id=uuid4().hex,
+            overwrite=False, unique_filename=False, use_filename=False,
         )
         secure_url = str(cloud_result.get("secure_url") or "")
         cloud_public_id = cloud_result.get("public_id")
@@ -599,7 +619,8 @@ def upload_shamba_record_media(farm_id, entity_type, entity_id):
             "format": str(cloud_result.get("format") or extension.lstrip(".")),
             "size_bytes": int(cloud_result.get("bytes") or total_bytes),
             "secure_url": secure_url, "public_id": cloud_public_id,
-            "resource_type": resource_type, "visibility": "private",
+            "resource_type": resource_type, "delivery_type": "authenticated",
+            "visibility": "private",
             "created_at": datetime.now(timezone.utc),
         }
         inserted = collection(SHAMBA_RECORD_MEDIA_COLLECTION).insert_one(document)
@@ -666,7 +687,7 @@ def share_shamba_media_to_community(farm_id, file_id):
         )
 
     public_id = str(media.get("public_id") or "")
-    secure_url = str(media.get("secure_url") or "")
+    secure_url = _shamba_media_delivery_url(media)
     resource_type = str(media.get("resource_type") or media.get("kind") or "")
     if not public_id or not secure_url.startswith("https://") or resource_type not in {"image", "video"}:
         raise APIError("The farm attachment is missing a valid Cloudinary media reference.", 422, "shamba_media_reference_invalid")
@@ -841,6 +862,7 @@ def download_shamba_media_with_reju_watermark(farm_id, file_id):
         branded_url, _ = cloudinary.utils.cloudinary_url(
             public_id,
             resource_type=resource_type,
+            type=str(item.get("delivery_type") or "upload"),
             secure=True,
             sign_url=True,
             transformation=[
