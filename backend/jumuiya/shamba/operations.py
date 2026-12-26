@@ -124,7 +124,7 @@ def operations_overview(farm_id):
     ]))
     livestock_performance = [{
         "category": item.get("_id", {}).get("category"),
-        "group_id": item.get("_id", {}).get("group_id"),
+        "group_id": str(item.get("_id", {}).get("group_id")) if item.get("_id", {}).get("group_id") is not None else None,
         "group_name": item.get("_id", {}).get("group_name"),
         "record_type": item.get("_id", {}).get("record_type"),
         "unit": item.get("_id", {}).get("unit"),
