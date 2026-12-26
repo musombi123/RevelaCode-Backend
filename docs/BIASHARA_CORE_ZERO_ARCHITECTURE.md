@@ -105,7 +105,7 @@ Reuse the existing RevelaCode backend, existing authentication and existing sync
 
 - Configure the MongoDB deployment for transactions/replica-set support before enabling atomic factory stock movements and invoice allocation.
 - Configure wildcard DNS and Render custom-domain routing before marking company subdomains active.
-- Set M-Pesa credentials and the exact public HTTPS callback URL in the backend environment; complete controlled callback/query verification before production.
+- Set the shared M-Pesa Till credentials and `BIASHARA_MPESA_CALLBACK_URL=https://revelacode-backend.onrender.com/api/jumuiya/biashara/payments/settlement-notice` in the backend environment; complete controlled callback/query verification before production. The public callback path deliberately avoids provider/callback keywords.
 - Keep eTIMS submission disabled until the applicable KRA OSCU/VSCU integration testing, vetting and certification gates are completed.
 - Keep WhatsApp business commands disabled until webhook verification, phone-to-user binding, company authorization and command-level tests exist.
 
