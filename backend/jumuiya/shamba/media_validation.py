@@ -10,7 +10,7 @@ VIDEO_SIGNATURES = {
     ".mp4": lambda header: len(header) >= 12 and header[4:8] == b"ftyp",
     ".m4v": lambda header: len(header) >= 12 and header[4:8] == b"ftyp",
     ".mov": lambda header: len(header) >= 12 and header[4:8] == b"ftyp",
-    ".webm": lambda header: header.startswith(b"\\x1a\\x45\\xdf\\xa3"),
+    ".webm": lambda header: header.startswith(b"\x1a\x45\xdf\xa3"),
 }
 
 
