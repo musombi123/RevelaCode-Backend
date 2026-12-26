@@ -47,7 +47,7 @@ RevelaAI consults the same RevelaCode backend for image generation, document ana
 
 Plans default to `proposed`; those are not approved public prices. A platform administrator must review and publish a monthly or yearly hub plan before it becomes eligible for checkout. The admin Revenue Center exposes the plan status and verified payment totals.
 
-This release does not claim that automatic renewals, payment refunds, advertising campaign fulfilment, marketplace seller settlement/commissions, or stored-value wallet funding are enabled. Monthly/yearly subscription checkout is the supported Daraja flow. These other revenue lines require their respective fulfillment, accounting and reconciliation contracts before charging customers.
+This release does not claim that automatic renewals, payment refunds, advertising campaign fulfilment, marketplace seller settlement/commissions, or stored-value wallet funding are enabled. Monthly, per-term and yearly subscription checkout are the supported Daraja billing intervals. These other revenue lines require their respective fulfillment, accounting and reconciliation contracts before charging customers.
 
 The finance-only accounting journal is available at `GET /api/revenue/admin/ledger/journals`. Each verified subscription payment creates an immutable balanced journal: debit M-PESA clearing (1100), credit deferred subscription revenue (2200). Revenue recognition as service is delivered is a separate accounting event; provider fees and settlement are not fabricated without provider statement data.
 
