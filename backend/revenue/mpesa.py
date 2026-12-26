@@ -19,6 +19,16 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from urllib.parse import urlsplit
 
+
+class _LazyRequests:
+    """Expose requests lazily while retaining a patchable module attribute."""
+    def __getattr__(self, name):
+        import requests as requests_module
+        return getattr(requests_module, name)
+
+
+requests = _LazyRequests()
+
 from bson import ObjectId
 from bson.errors import InvalidId
 from flask import current_app, jsonify, request
@@ -384,7 +394,6 @@ def _password(timestamp):
 
 def _access_token():
     global _TOKEN, _TOKEN_EXPIRES
-    import requests
     now = time.monotonic()
     if _TOKEN and now < _TOKEN_EXPIRES - 300:
         return _TOKEN
@@ -430,7 +439,6 @@ def _access_token():
 def _daraja_post(path, payload):
     """POST to Daraja and refresh a rejected OAuth token once."""
     global _TOKEN, _TOKEN_EXPIRES
-    import requests
     resolved_path = _daraja_path_for(path)
     response = None
     for attempt in range(2):
@@ -1030,7 +1038,6 @@ def _sandbox_config():
 
 def _sandbox_stk_token(config):
     """Obtain a token from the hard-coded sandbox host using sandbox-only secrets."""
-    import requests
     try:
         response = requests.get(
             "https://sandbox.safaricom.co.ke/oauth/v1/generate",
@@ -1060,7 +1067,6 @@ def _sandbox_stk_token(config):
 @require_roles(*ADMIN_ROLES)
 def revenue_admin_sandbox_stk_push():
     """Send a fixed KES 1 STK request to Sandbox only; never creates billing records."""
-    import requests
     config = _sandbox_config()
     if not (
         config["enabled"]
