@@ -27,6 +27,7 @@ on:
       - "tests/test_faith_premium_curriculum.py"
       - "tests/test_revenue_entitlements_and_mpesa.py"
       - "tests/test_revenue_accounting_and_storage.py"
+      - "tests/test_elimu_school_owned_billing.py"
       - ".github/workflows/revenue-engine-validation.yml"
 
 jobs:
