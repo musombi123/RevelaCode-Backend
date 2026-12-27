@@ -834,6 +834,11 @@ def revenue_start_checkout():
         return _error("MPESA_TRANSACTION_TYPE must be CustomerPayBillOnline or CustomerBuyGoodsOnline.", 503, "invalid_mpesa_transaction_type")
     party_b = _env("MPESA_PARTY_B", shortcode)
     callback_url = _env("MPESA_CALLBACK_URL")
+    active_checkout_slot = (
+        f"school:{beneficiary_id}:{hub}"
+        if beneficiary_type == "school"
+        else f"{user_id}:{hub}"
+    )
     document = {
         "user_id": user_id,
         "beneficiary_type": beneficiary_type,
@@ -860,7 +865,7 @@ def revenue_start_checkout():
         "provider": "mpesa",
         "status": "initiating",
         "subscription_activated": False,
-        "active_checkout_slot": f"{beneficiary_type}:{beneficiary_id}:{hub}",
+        "active_checkout_slot": active_checkout_slot,
         "created_at": now_utc(),
         "updated_at": now_utc(),
     }
