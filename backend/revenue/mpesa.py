@@ -342,6 +342,10 @@ def _checkout_rows():
                     [("created_at", DESCENDING)],
                     name="ix_mpesa_checkout_created",
                 )
+                rows.create_index(
+                    [("beneficiary_type", ASCENDING), ("beneficiary_id", ASCENDING), ("hub", ASCENDING), ("status", ASCENDING)],
+                    name="ix_mpesa_checkout_beneficiary_status",
+                )
                 _CHECKOUT_INDEXES_READY = True
     return rows
 
