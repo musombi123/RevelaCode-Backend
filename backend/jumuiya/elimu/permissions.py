@@ -117,6 +117,7 @@ PERMISSIONS = frozenset(
         "school.view",
         "school.update",
         "school.settings",
+        "subscription.manage",
         "website.manage",
 
         # -----------------------------------------------------
@@ -611,7 +612,7 @@ RESPONSIBILITY_PERMISSIONS = {
         "reports.view", "reports.print", "reports.export",
     },
     RESPONSIBILITY_DIRECTOR_OF_STUDIES: {
-        "school.view", "staff.view", "students.view", "classes.view",
+        "school.view", "subscription.manage", "staff.view", "students.view", "classes.view",
         "subjects.view", "subjects.manage", "teacher_assignments.view",
         "teacher_assignments.manage", "attendance.view", "lessons.view",
         "lessons.create", "lessons.update", "assignments.view",
@@ -720,7 +721,33 @@ def effective_permissions(
     # into staff administration, a bursar into academic operations, or any
     # ordinary account above its assigned role. Owners/principals retain the
     # full default set when an explicit legacy alias is supplied.
-    return supplied & defaults
+    effective = supplied & defaults
+
+    # Institutional billing is an office-level authority, not an ordinary
+    # custom feature grant. Preserve it for the School Owner, Principal, and
+    # an explicitly appointed Director of Studies even when a legacy custom
+    # permission list predates this permission.
+    if (
+        normalized_role in {ROLE_OWNER, ROLE_PRINCIPAL}
+        or RESPONSIBILITY_DIRECTOR_OF_STUDIES in normalize_responsibilities(responsibilities)
+    ):
+        effective.add("subscription.manage")
+
+    return effective
+
+
+def can_manage_institutional_billing(member: dict | None) -> bool:
+    """Return whether an active Elimu member holds institutional billing authority."""
+    if not member or _text(member.get("status")).lower() != "active":
+        return False
+    role = _text(member.get("role")).lower()
+    if role in {ROLE_OWNER, ROLE_PRINCIPAL}:
+        return True
+    try:
+        duties = normalize_responsibilities(member.get("responsibilities"))
+    except ValueError:
+        return False
+    return RESPONSIBILITY_DIRECTOR_OF_STUDIES in duties
 
 
 def has_permission(
