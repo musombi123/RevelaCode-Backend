@@ -358,7 +358,9 @@ def resolve_entitlement(user_id, hub, feature="essential"):
             from backend.jumuiya.elimu.permissions import find_school_for_user
             school_id = find_school_for_user(user_id)
             if school_id:
-                subscription = _active_owned_subscription("school", school_id, hub, now) or subscription
+                # Elimu is institution-owned: an individual payer's personal
+                # subscription must not substitute for the school's entitlement.
+                subscription = _active_owned_subscription("school", school_id, hub, now)
         except Exception:
             # Membership resolution must fail closed for institutional paid access.
             school_id = None
