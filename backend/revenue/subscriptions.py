@@ -352,18 +352,18 @@ def resolve_entitlement(user_id, hub, feature="essential"):
 
     now = _as_utc(now_utc())
     subscription = _active_subscription(user_id, hub, now)
-    school_id = None
     if hub == "elimu":
+        # Elimu is institution-owned: never fall back to an individual's
+        # personal subscription when the school context cannot be resolved.
+        subscription = None
         try:
             from backend.jumuiya.elimu.permissions import find_school_for_user
             school_id = find_school_for_user(user_id)
             if school_id:
-                # Elimu is institution-owned: an individual payer's personal
-                # subscription must not substitute for the school's entitlement.
                 subscription = _active_owned_subscription("school", school_id, hub, now)
         except Exception:
             # Membership resolution must fail closed for institutional paid access.
-            school_id = None
+            subscription = None
     trial = collection(TRIALS_COLLECTION).find_one({"user_id": str(user_id), "hub": hub})
     trial_ends = _as_utc(trial.get("ends_at")) if trial else None
     trial_starts = _as_utc(trial.get("started_at")) if trial else None
