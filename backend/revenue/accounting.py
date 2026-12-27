@@ -63,6 +63,8 @@ def post_subscription_payment(event: dict, plan: dict, subscription: dict) -> di
             or existing.get("provider") != provider
             or existing.get("provider_reference") != provider_reference
             or existing.get("user_id") != str(event.get("user_id") or "")
+            or existing.get("owner_type", "user") != str(subscription.get("owner_type") or "user")
+            or existing.get("owner_id", existing.get("user_id", "")) != str(subscription.get("owner_id") or event.get("user_id") or "")
         ):
             raise AccountingJournalError("The provider reference conflicts with an existing accounting journal.")
         return existing
@@ -77,6 +79,9 @@ def post_subscription_payment(event: dict, plan: dict, subscription: dict) -> di
         "provider_reference": provider_reference,
         "provider_receipt": str(event.get("receipt") or "").strip()[:128] or None,
         "user_id": str(event.get("user_id") or ""),
+        "payer_user_id": str(event.get("user_id") or ""),
+        "owner_type": str(subscription.get("owner_type") or "user"),
+        "owner_id": str(subscription.get("owner_id") or event.get("user_id") or ""),
         "hub": str(plan.get("hub") or subscription.get("hub") or ""),
         "plan_code": str(plan.get("code") or event.get("plan_code") or ""),
         "subscription_id": str(subscription.get("_id") or ""),
