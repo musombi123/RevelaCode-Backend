@@ -761,8 +761,15 @@ def revenue_start_checkout():
         and not existing.get("checkout_request_id")
     )
     if existing:
-        if existing.get("plan_code") != plan_code or existing.get("phone") != phone:
-            return _error("This Idempotency-Key was already used for a different checkout.", 409, "idempotency_conflict")
+        existing_beneficiary_type = str(existing.get("beneficiary_type") or "user")
+        existing_beneficiary_id = str(existing.get("beneficiary_id") or existing.get("user_id") or "")
+        if (
+            existing.get("plan_code") != plan_code
+            or existing.get("phone") != phone
+            or existing_beneficiary_type != beneficiary_type
+            or existing_beneficiary_id != beneficiary_id
+        ):
+            return _error("This Idempotency-Key was already used for a different checkout or beneficiary.", 409, "idempotency_conflict")
         if not retry_failed_initiation:
             return jsonify({"success": True, "replayed": True, "checkout": _public_checkout(existing)}), 200
 
@@ -887,8 +894,15 @@ def revenue_start_checkout():
         except DuplicateKeyError:
             existing = rows.find_one({"user_id": user_id, "idempotency_key": idempotency_key})
             if existing:
-                if existing.get("plan_code") != plan_code or existing.get("phone") != phone:
-                    return _error("This Idempotency-Key was already used for a different checkout.", 409, "idempotency_conflict")
+                existing_beneficiary_type = str(existing.get("beneficiary_type") or "user")
+                existing_beneficiary_id = str(existing.get("beneficiary_id") or existing.get("user_id") or "")
+                if (
+                    existing.get("plan_code") != plan_code
+                    or existing.get("phone") != phone
+                    or existing_beneficiary_type != beneficiary_type
+                    or existing_beneficiary_id != beneficiary_id
+                ):
+                    return _error("This Idempotency-Key was already used for a different checkout or beneficiary.", 409, "idempotency_conflict")
                 return jsonify({"success": True, "replayed": True, "checkout": _public_checkout(existing)}), 200
             blocking = rows.find_one({
                 **unresolved_query,
