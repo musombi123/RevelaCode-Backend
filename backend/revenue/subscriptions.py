@@ -108,6 +108,10 @@ def _subscription_collection():
                     [("user_id", ASCENDING), ("hub", ASCENDING), ("ends_at", DESCENDING)],
                     name="ix_revenue_subscription_user_hub_end",
                 )
+                rows.create_index(
+                    [("owner_type", ASCENDING), ("owner_id", ASCENDING), ("hub", ASCENDING), ("ends_at", DESCENDING)],
+                    name="ix_revenue_subscription_owner_hub_end",
+                )
                 _SUBSCRIPTION_INDEXES_READY = True
     return rows
 
