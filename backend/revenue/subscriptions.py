@@ -27,7 +27,7 @@ from backend.revenue import revenue_bp
 from backend.revenue.constants import CURRENCY_DEFAULT
 from backend.revenue.money import MoneyValidationError, to_money
 from backend.revenue.ledger import COLLECTION_NAME as REVENUE_TRANSACTIONS_COLLECTION, _ensure_indexes as _ensure_revenue_ledger_indexes
-from backend.revenue.plans import get_plan
+from backend.revenue.plans import get_plan, list_plans
 
 SUBSCRIPTIONS_COLLECTION = "jumuiya_revenue_subscriptions"
 PAYMENT_EVENTS_COLLECTION = "jumuiya_revenue_payment_events"
@@ -911,6 +911,69 @@ def revenue_verified_payment():
         return _error(str(exc), status, "payment_activation_not_configured" if status == 503 else "invalid_payment_event")
 
     return activate_verified_payment(event)
+
+@revenue_bp.get("/elimu/school-billing")
+@require_authenticated
+def revenue_elimu_school_billing():
+    """Return billing data for the authenticated officer's own Elimu institution."""
+    user_id = str(current_user_id())
+    try:
+        from backend.jumuiya.elimu.permissions import (
+            find_school_for_user,
+            get_membership,
+            has_permission,
+        )
+        school_id = find_school_for_user(user_id)
+        member = get_membership(user_id, school_id) if school_id else None
+        if not school_id or not has_permission(member, "subscription.manage"):
+            return _error(
+                "Institutional billing is available only to the School Owner, Principal or an authorised Director of Studies.",
+                403,
+                "school_billing_forbidden",
+            )
+        school = collection("jumuiya_schools").find_one({"$or": [
+            {"_id": school_id},
+            {"school_id": school_id},
+        ]}) or {}
+        rows = _subscription_collection().find({
+            "owner_type": "school",
+            "owner_id": str(school_id),
+            "hub": "elimu",
+        }).sort("created_at", DESCENDING)
+        subscriptions = [_public_subscription(row) for row in rows.limit(50)]
+        now = _as_utc(now_utc())
+        active = next((
+            item for item in subscriptions
+            if item.get("status") == "active"
+            and item.get("ends_at")
+            and datetime.fromisoformat(item["ends_at"].replace("Z", "+00:00")) > now
+        ), None)
+        checkout_rows = collection("jumuiya_revenue_mpesa_checkouts").find({
+            "beneficiary_type": "school",
+            "beneficiary_id": str(school_id),
+            "hub": "elimu",
+        }).sort("created_at", DESCENDING)
+        from backend.revenue.mpesa import _public_checkout, checkout_is_production_configured
+        history = [_public_checkout(row) for row in checkout_rows.limit(50)]
+        return jsonify({
+            "success": True,
+            "school": {
+                "id": str(school_id),
+                "name": str(school.get("name") or school.get("school_name") or "School"),
+            },
+            "subscription": active,
+            "subscriptions": subscriptions,
+            "payment_history": history,
+            "plans": list_plans(hub="elimu"),
+            "billing_enabled": checkout_is_production_configured(),
+            "checkout_enabled": checkout_is_production_configured(),
+            "billing_owner": "school",
+            "payer_is_separate": True,
+        }), 200
+    except Exception:
+        current_app.logger.exception("Failed to load Elimu institutional billing workspace")
+        return _error("School billing information is temporarily unavailable.", 503, "school_billing_unavailable")
+
 
 @revenue_bp.get("/subscriptions")
 @require_authenticated
