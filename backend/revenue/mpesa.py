@@ -767,7 +767,19 @@ def revenue_start_checkout():
     # subscriber may renew or queue a plan change for the same hub. The
     # unresolved checkout slot below remains the duplicate-charge fence.
     unresolved_query = (
-        {"beneficiary_type": "school", "beneficiary_id": beneficiary_id, "hub": hub}
+        {
+            "$or": [
+                {"beneficiary_type": "school", "beneficiary_id": beneficiary_id, "hub": hub},
+                {
+                    "user_id": user_id,
+                    "hub": hub,
+                    "$or": [
+                        {"beneficiary_type": {"$exists": False}},
+                        {"beneficiary_type": "user"},
+                    ],
+                },
+            ]
+        }
         if beneficiary_type == "school"
         else {"user_id": user_id, "hub": hub}
     )
