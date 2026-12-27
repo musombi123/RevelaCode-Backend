@@ -7,6 +7,9 @@ from backend.jumuiya.elimu.permissions import (
     normalize_responsibilities,
     role_label,
     membership_view,
+    can_manage_institutional_billing,
+    ROLE_OWNER,
+    ROLE_PRINCIPAL,
 )
 from backend.jumuiya.elimu.staff.models import membership_doc
 from backend.jumuiya.elimu.staff.schemas import invite_payload
@@ -137,3 +140,67 @@ def test_membership_document_persists_independent_responsibilities_and_teaching_
     assert member["responsibilities"] == [RESPONSIBILITY_DIRECTOR_OF_STUDIES]
     assert member["is_teaching_staff"] is True
     assert member["teacher_name"]
+
+
+def test_institutional_billing_is_reserved_for_owner_principal_and_director_of_studies():
+    for role in (ROLE_OWNER, ROLE_PRINCIPAL):
+        member = {"role": role, "status": "active", "permissions": []}
+        assert can_manage_institutional_billing(member)
+        assert has_permission(member, "subscription.manage")
+
+    dos = {
+        "role": "teacher",
+        "status": "active",
+        "responsibilities": [RESPONSIBILITY_DIRECTOR_OF_STUDIES],
+        "permissions": [],
+    }
+    assert can_manage_institutional_billing(dos)
+    assert has_permission(dos, "subscription.manage")
+
+
+def test_institutional_billing_does_not_extend_to_bursar_registrar_or_deputy_principal():
+    members = [
+        {"role": "bursar", "status": "active"},
+        {"role": "registrar", "status": "active"},
+        {
+            "role": "teacher",
+            "status": "active",
+            "responsibilities": [RESPONSIBILITY_DEPUTY_PRINCIPAL],
+        },
+        {
+            "role": "teacher",
+            "status": "active",
+            "responsibilities": [RESPONSIBILITY_REGISTRAR],
+        },
+    ]
+    for member in members:
+        assert not can_manage_institutional_billing(member)
+        assert not has_permission(member, "subscription.manage")
+
+
+def test_institutional_billing_requires_active_membership_and_valid_dos_duty():
+    assert not can_manage_institutional_billing({
+        "role": ROLE_PRINCIPAL,
+        "status": "revoked",
+    })
+    assert not can_manage_institutional_billing({
+        "role": "teacher",
+        "status": "active",
+        "responsibilities": ["unknown_duty"],
+    })
+
+
+def test_institutional_billing_authority_survives_legacy_custom_permission_lists():
+    principal = {
+        "role": ROLE_PRINCIPAL,
+        "status": "active",
+        "permissions": ["school.view"],
+    }
+    dos = {
+        "role": "teacher",
+        "status": "active",
+        "responsibilities": [RESPONSIBILITY_DIRECTOR_OF_STUDIES],
+        "permissions": ["school.view"],
+    }
+    assert has_permission(principal, "subscription.manage")
+    assert has_permission(dos, "subscription.manage")
