@@ -888,7 +888,11 @@ def revenue_start_checkout():
                 return jsonify({"success": True, "replayed": True, "checkout": _public_checkout(existing)}), 200
             blocking = rows.find_one({
                 **unresolved_query,
-                "active_checkout_slot": f"{beneficiary_type}:{beneficiary_id}:{hub}",
+                "status": {"$in": [
+                    "initiating", "pending", "callback_received",
+                    "awaiting_verification", "verified_activation_failed",
+                    "submission_unknown",
+                ]},
             })
             if blocking:
                 return jsonify({
