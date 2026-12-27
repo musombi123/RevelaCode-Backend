@@ -1303,15 +1303,51 @@ def ensure_indexes():
         True after all index declarations have been applied.
     """
 
-    db = get_db()
+    import logging
+    from time import perf_counter
 
-    for collection_name, definitions in INDEX_DEFINITIONS.items():
+    logger = logging.getLogger("jumuiya.database")
+    started_at = perf_counter()
+    db = get_db()
+    collection_count = len(INDEX_DEFINITIONS)
+
+    logger.info(
+        "Jumuiya index initialization started | collections=%s",
+        collection_count,
+    )
+
+    for position, (collection_name, definitions) in enumerate(
+        INDEX_DEFINITIONS.items(),
+        start=1,
+    ):
+        collection_started_at = perf_counter()
+        logger.info(
+            "Jumuiya index initialization collection started | position=%s/%s collection=%s indexes=%s",
+            position,
+            collection_count,
+            collection_name,
+            len(definitions),
+        )
+
         _ensure_collection_indexes(
             db,
             collection_name,
             definitions,
         )
 
+        logger.info(
+            "Jumuiya index initialization collection completed | position=%s/%s collection=%s duration_ms=%.1f",
+            position,
+            collection_count,
+            collection_name,
+            (perf_counter() - collection_started_at) * 1000,
+        )
+
+    logger.info(
+        "Jumuiya index initialization completed | collections=%s duration_ms=%.1f",
+        collection_count,
+        (perf_counter() - started_at) * 1000,
+    )
     return True
 
 
