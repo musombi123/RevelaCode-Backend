@@ -342,6 +342,10 @@ def _checkout_rows():
                     [("created_at", DESCENDING)],
                     name="ix_mpesa_checkout_created",
                 )
+                rows.create_index(
+                    [("beneficiary_type", ASCENDING), ("beneficiary_id", ASCENDING), ("hub", ASCENDING), ("status", ASCENDING)],
+                    name="ix_mpesa_checkout_beneficiary_status",
+                )
                 _CHECKOUT_INDEXES_READY = True
     return rows
 
@@ -628,6 +632,10 @@ def _apply_final_result(checkout, result):
         "provider": "mpesa",
         "provider_transaction_id": str(checkout["checkout_request_id"]),
         "user_id": str(checkout["user_id"]),
+        "beneficiary_type": str(checkout.get("beneficiary_type") or "user"),
+        "beneficiary_id": str(checkout.get("beneficiary_id") or checkout["user_id"]),
+        "owner_type": str(checkout.get("owner_type") or checkout.get("beneficiary_type") or "user"),
+        "owner_id": str(checkout.get("owner_id") or checkout.get("beneficiary_id") or checkout["user_id"]),
         "plan_code": str(checkout["plan_code"]),
         "amount": str(checkout["amount"]),
         "currency": str(checkout.get("currency") or "KES"),
@@ -719,10 +727,22 @@ def revenue_start_checkout():
     if not idempotency_key or len(idempotency_key) > 128 or any(ord(ch) < 33 or ord(ch) == 127 for ch in idempotency_key):
         return _error("A valid Idempotency-Key header is required.", 400, "invalid_idempotency_key")
 
-    user_id = current_user_id()
+    user_id = str(current_user_id())
+    beneficiary_type = "user"
+    beneficiary_id = user_id
+    owner_type = None
+    owner_id = None
+    if hub == "elimu":
+        from backend.jumuiya.elimu.permissions import find_school_for_user, get_membership, has_permission
+        school_id = find_school_for_user(user_id)
+        member = get_membership(user_id, school_id) if school_id else None
+        if not school_id or not has_permission(member, "subscription.manage"):
+            return _error("Only the School Owner, Principal or an authorised Director of Studies may manage institutional billing.", 403, "school_billing_forbidden")
+        beneficiary_type = owner_type = "school"
+        beneficiary_id = owner_id = str(school_id)
     logger.info(
-        "Checkout request received | user_id=%s plan_code=%s phone=%s",
-        user_id, plan_code, _mask_phone(phone),
+        "Checkout request received | user_id=%s hub=%s beneficiary_type=%s phone=%s",
+        user_id, hub, beneficiary_type, _mask_phone(phone),
     )
     rows = _checkout_rows()
     rate_window_start = now_utc() - timedelta(minutes=1)
@@ -741,8 +761,15 @@ def revenue_start_checkout():
         and not existing.get("checkout_request_id")
     )
     if existing:
-        if existing.get("plan_code") != plan_code or existing.get("phone") != phone:
-            return _error("This Idempotency-Key was already used for a different checkout.", 409, "idempotency_conflict")
+        existing_beneficiary_type = str(existing.get("beneficiary_type") or "user")
+        existing_beneficiary_id = str(existing.get("beneficiary_id") or existing.get("user_id") or "")
+        if (
+            existing.get("plan_code") != plan_code
+            or existing.get("phone") != phone
+            or existing_beneficiary_type != beneficiary_type
+            or existing_beneficiary_id != beneficiary_id
+        ):
+            return _error("This Idempotency-Key was already used for a different checkout or beneficiary.", 409, "idempotency_conflict")
         if not retry_failed_initiation:
             return jsonify({"success": True, "replayed": True, "checkout": _public_checkout(existing)}), 200
 
@@ -750,10 +777,26 @@ def revenue_start_checkout():
     # service stacks a verified renewal after the current end date, so a paid
     # subscriber may renew or queue a plan change for the same hub. The
     # unresolved checkout slot below remains the duplicate-charge fence.
+    unresolved_query = (
+        {
+            "$or": [
+                {"beneficiary_type": "school", "beneficiary_id": beneficiary_id, "hub": hub},
+                {
+                    "user_id": user_id,
+                    "hub": hub,
+                    "$or": [
+                        {"beneficiary_type": {"$exists": False}},
+                        {"beneficiary_type": "user"},
+                    ],
+                },
+            ]
+        }
+        if beneficiary_type == "school"
+        else {"user_id": user_id, "hub": hub}
+    )
     unresolved = rows.find_one(
         {
-            "user_id": user_id,
-            "hub": hub,
+            **unresolved_query,
             "status": {
                 "$in": [
                     "initiating",
@@ -791,8 +834,17 @@ def revenue_start_checkout():
         return _error("MPESA_TRANSACTION_TYPE must be CustomerPayBillOnline or CustomerBuyGoodsOnline.", 503, "invalid_mpesa_transaction_type")
     party_b = _env("MPESA_PARTY_B", shortcode)
     callback_url = _env("MPESA_CALLBACK_URL")
+    active_checkout_slot = (
+        f"school:{beneficiary_id}:{hub}"
+        if beneficiary_type == "school"
+        else f"{user_id}:{hub}"
+    )
     document = {
         "user_id": user_id,
+        "beneficiary_type": beneficiary_type,
+        "beneficiary_id": beneficiary_id,
+        "owner_type": owner_type,
+        "owner_id": owner_id,
         "idempotency_key": idempotency_key,
         "plan_code": plan_code,
         "hub": hub,
@@ -813,7 +865,7 @@ def revenue_start_checkout():
         "provider": "mpesa",
         "status": "initiating",
         "subscription_activated": False,
-        "active_checkout_slot": f"{user_id}:{hub}",
+        "active_checkout_slot": active_checkout_slot,
         "created_at": now_utc(),
         "updated_at": now_utc(),
     }
@@ -830,7 +882,7 @@ def revenue_start_checkout():
                     "status": "initiating",
                     "message": None,
                     "updated_at": now_utc(),
-                    "active_checkout_slot": f"{user_id}:{hub}",
+                    "active_checkout_slot": active_checkout_slot,
                 }},
             )
         except DuplicateKeyError:
@@ -847,13 +899,23 @@ def revenue_start_checkout():
         except DuplicateKeyError:
             existing = rows.find_one({"user_id": user_id, "idempotency_key": idempotency_key})
             if existing:
-                if existing.get("plan_code") != plan_code or existing.get("phone") != phone:
-                    return _error("This Idempotency-Key was already used for a different checkout.", 409, "idempotency_conflict")
+                existing_beneficiary_type = str(existing.get("beneficiary_type") or "user")
+                existing_beneficiary_id = str(existing.get("beneficiary_id") or existing.get("user_id") or "")
+                if (
+                    existing.get("plan_code") != plan_code
+                    or existing.get("phone") != phone
+                    or existing_beneficiary_type != beneficiary_type
+                    or existing_beneficiary_id != beneficiary_id
+                ):
+                    return _error("This Idempotency-Key was already used for a different checkout or beneficiary.", 409, "idempotency_conflict")
                 return jsonify({"success": True, "replayed": True, "checkout": _public_checkout(existing)}), 200
             blocking = rows.find_one({
-                "user_id": user_id,
-                "hub": hub,
-                "active_checkout_slot": f"{user_id}:{hub}",
+                **unresolved_query,
+                "status": {"$in": [
+                    "initiating", "pending", "callback_received",
+                    "awaiting_verification", "verified_activation_failed",
+                    "submission_unknown",
+                ]},
             })
             if blocking:
                 return jsonify({

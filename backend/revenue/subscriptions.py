@@ -27,7 +27,7 @@ from backend.revenue import revenue_bp
 from backend.revenue.constants import CURRENCY_DEFAULT
 from backend.revenue.money import MoneyValidationError, to_money
 from backend.revenue.ledger import COLLECTION_NAME as REVENUE_TRANSACTIONS_COLLECTION, _ensure_indexes as _ensure_revenue_ledger_indexes
-from backend.revenue.plans import get_plan
+from backend.revenue.plans import get_plan, list_plans
 
 SUBSCRIPTIONS_COLLECTION = "jumuiya_revenue_subscriptions"
 PAYMENT_EVENTS_COLLECTION = "jumuiya_revenue_payment_events"
@@ -108,6 +108,10 @@ def _subscription_collection():
                     [("user_id", ASCENDING), ("hub", ASCENDING), ("ends_at", DESCENDING)],
                     name="ix_revenue_subscription_user_hub_end",
                 )
+                rows.create_index(
+                    [("owner_type", ASCENDING), ("owner_id", ASCENDING), ("hub", ASCENDING), ("ends_at", DESCENDING)],
+                    name="ix_revenue_subscription_owner_hub_end",
+                )
                 _SUBSCRIPTION_INDEXES_READY = True
     return rows
 
@@ -177,6 +181,8 @@ def _record_confirmed_revenue_transaction(event, plan, subscription):
     hub = str(plan.get("hub") or subscription.get("hub") or "").strip().lower()
     document = {
         "user_id": user_id,
+        "owner_type": subscription.get("owner_type") or "user",
+        "owner_id": str(subscription.get("owner_id") or user_id),
         "stream": hub,
         "plan_code": str(event["plan_code"]),
         "amount": str(event["amount"]),
@@ -269,6 +275,8 @@ def _public_subscription(row):
     return {
         "id": str(row.get("_id", "")),
         "user_id": str(row.get("user_id", "")),
+        "owner_type": row.get("owner_type") or "user",
+        "owner_id": str(row.get("owner_id") or row.get("user_id") or ""),
         "hub": row.get("hub"),
         "plan_code": row.get("plan_code"),
         "provider": row.get("provider"),
@@ -288,6 +296,23 @@ def _active_subscription(user_id, hub, now=None):
     now = _as_utc(now or now_utc())
     rows = _subscription_collection().find({
         "user_id": str(user_id),
+        "hub": {"$in": [hub, "all"]},
+        "status": "active",
+    }).sort("ends_at", DESCENDING)
+    for row in rows:
+        starts_at = _as_utc(row.get("starts_at"))
+        ends_at = _as_utc(row.get("ends_at"))
+        if starts_at and ends_at and starts_at <= now < ends_at:
+            return row
+    return None
+
+
+def _active_owned_subscription(owner_type, owner_id, hub, now=None):
+    """Resolve an active subscription owned by a tenant rather than its payer."""
+    now = _as_utc(now or now_utc())
+    rows = _subscription_collection().find({
+        "owner_type": str(owner_type),
+        "owner_id": str(owner_id),
         "hub": {"$in": [hub, "all"]},
         "status": "active",
     }).sort("ends_at", DESCENDING)
@@ -330,7 +355,24 @@ def resolve_entitlement(user_id, hub, feature="essential"):
         }
 
     now = _as_utc(now_utc())
-    subscription = _active_subscription(user_id, hub, now)
+    personal_subscription = _active_subscription(user_id, hub, now)
+    subscription = personal_subscription
+    if hub == "elimu":
+        # Active school members inherit the institution's subscription. Legacy
+        # user-owned Elimu subscriptions remain readable only when no school
+        # context exists; a resolved school never falls back to the payer.
+        subscription = None
+        try:
+            from backend.jumuiya.elimu.permissions import find_school_for_user
+            school_id = find_school_for_user(user_id)
+            subscription = (
+                _active_owned_subscription("school", school_id, hub, now)
+                if school_id
+                else personal_subscription
+            )
+        except Exception:
+            # Membership lookup errors fail closed for institutional paid access.
+            subscription = None
     trial = collection(TRIALS_COLLECTION).find_one({"user_id": str(user_id), "hub": hub})
     trial_ends = _as_utc(trial.get("ends_at")) if trial else None
     trial_starts = _as_utc(trial.get("started_at")) if trial else None
@@ -686,7 +728,7 @@ def activate_verified_payment(event, plan_override=None):
     if existing:
         # The provider transaction reference is immutable. Never reinterpret a
         # reused reference as another customer's payment or a different plan.
-        for key in ("user_id", "plan_code", "amount", "currency"):
+        for key in ("user_id", "owner_type", "owner_id", "plan_code", "amount", "currency"):
             if key in existing and str(existing.get(key)) != str(event.get(key)):
                 return _error("The provider transaction reference conflicts with an existing payment event.", 409, "payment_event_conflict")
         canonical_event = dict(existing)
@@ -748,7 +790,7 @@ def activate_verified_payment(event, plan_override=None):
             existing = events.find_one(query)
             if not existing:
                 return _error("The verified payment could not be safely recorded. Retry status refresh; do not pay again.", 503, "payment_event_retry")
-            for key in ("user_id", "plan_code", "amount", "currency"):
+            for key in ("user_id", "owner_type", "owner_id", "plan_code", "amount", "currency"):
                 if key in existing and str(existing.get(key)) != str(event.get(key)):
                     return _error("The provider transaction reference conflicts with an existing payment event.", 409, "payment_event_conflict")
             canonical_event = dict(existing)
@@ -768,9 +810,16 @@ def activate_verified_payment(event, plan_override=None):
                     return _error("Payment was verified but the transaction history needs reconciliation. Retry status refresh; do not pay again.", 503, "revenue_ledger_reconciliation_pending")
                 return jsonify({"success": True, "replayed": True, "subscription": existing.get("subscription") or _public_subscription(applied_subscription)}), 200
 
+    owner_type = str(canonical_event.get("owner_type") or "user")
+    owner_id = str(canonical_event.get("owner_id") or canonical_event["user_id"])
+    owner_query = (
+        {"owner_type": owner_type, "owner_id": owner_id}
+        if owner_type != "user"
+        else {"user_id": str(canonical_event["user_id"])}
+    )
     previous_ends = []
     for row in subs.find({
-        "user_id": str(canonical_event["user_id"]),
+        **owner_query,
         "hub": plan["hub"],
         "status": "active",
     }):
@@ -786,6 +835,9 @@ def activate_verified_payment(event, plan_override=None):
     ends_at = starts_at + timedelta(days=duration_days)
     subscription = {
         "user_id": str(canonical_event["user_id"]),
+        "payer_user_id": str(canonical_event["user_id"]),
+        "owner_type": owner_type,
+        "owner_id": owner_id,
         "hub": plan["hub"],
         "plan_code": plan["code"],
         "provider": str(canonical_event["provider"]).lower(),
@@ -870,6 +922,69 @@ def revenue_verified_payment():
         return _error(str(exc), status, "payment_activation_not_configured" if status == 503 else "invalid_payment_event")
 
     return activate_verified_payment(event)
+
+@revenue_bp.get("/elimu/school-billing")
+@require_authenticated
+def revenue_elimu_school_billing():
+    """Return billing data for the authenticated officer's own Elimu institution."""
+    user_id = str(current_user_id())
+    try:
+        from backend.jumuiya.elimu.permissions import (
+            find_school_for_user,
+            get_membership,
+            has_permission,
+        )
+        school_id = find_school_for_user(user_id)
+        member = get_membership(user_id, school_id) if school_id else None
+        if not school_id or not has_permission(member, "subscription.manage"):
+            return _error(
+                "Institutional billing is available only to the School Owner, Principal or an authorised Director of Studies.",
+                403,
+                "school_billing_forbidden",
+            )
+        school = collection("jumuiya_schools").find_one({"$or": [
+            {"_id": school_id},
+            {"school_id": school_id},
+        ]}) or {}
+        rows = _subscription_collection().find({
+            "owner_type": "school",
+            "owner_id": str(school_id),
+            "hub": "elimu",
+        }).sort("created_at", DESCENDING)
+        subscriptions = [_public_subscription(row) for row in rows.limit(50)]
+        now = _as_utc(now_utc())
+        active = next((
+            item for item in subscriptions
+            if item.get("status") == "active"
+            and item.get("ends_at")
+            and datetime.fromisoformat(item["ends_at"].replace("Z", "+00:00")) > now
+        ), None)
+        checkout_rows = collection("jumuiya_revenue_mpesa_checkouts").find({
+            "beneficiary_type": "school",
+            "beneficiary_id": str(school_id),
+            "hub": "elimu",
+        }).sort("created_at", DESCENDING)
+        from backend.revenue.mpesa import _public_checkout, checkout_is_production_configured
+        history = [_public_checkout(row) for row in checkout_rows.limit(50)]
+        return jsonify({
+            "success": True,
+            "school": {
+                "id": str(school_id),
+                "name": str(school.get("name") or school.get("school_name") or "School"),
+            },
+            "subscription": active,
+            "subscriptions": subscriptions,
+            "payment_history": history,
+            "plans": list_plans(hub="elimu"),
+            "billing_enabled": checkout_is_production_configured(),
+            "checkout_enabled": checkout_is_production_configured(),
+            "billing_owner": "school",
+            "payer_is_separate": True,
+        }), 200
+    except Exception:
+        current_app.logger.exception("Failed to load Elimu institutional billing workspace")
+        return _error("School billing information is temporarily unavailable.", 503, "school_billing_unavailable")
+
 
 @revenue_bp.get("/subscriptions")
 @require_authenticated
