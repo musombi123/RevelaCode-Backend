@@ -179,6 +179,8 @@ def _apply_event(user_id: str, item: Mapping[str, Any]) -> Any:
             group_id = str(record.get("group_id") or "").strip()
             if not group_id:
                 raise OfflineSyncValidationError("group_id is required for an individual livestock animal.")
+            # Preserve farm_id in the record payload as well as the authorised scope argument.
+            record["farm_id"] = farm_id
             return operations.create_livestock_animal_record(user_id, farm_id, group_id, record)
         if entity == "livestock_reproduction" and operation in {"create", "append"}:
             group_id = str(record.get("group_id") or "").strip()
