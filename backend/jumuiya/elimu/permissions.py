@@ -723,16 +723,6 @@ def effective_permissions(
     # full default set when an explicit legacy alias is supplied.
     effective = supplied & defaults
 
-    # Institutional billing is an office-level authority, not an ordinary
-    # custom feature grant. Preserve it for the School Owner, Principal, and
-    # an explicitly appointed Director of Studies even when a legacy custom
-    # permission list predates this permission.
-    if (
-        normalized_role in {ROLE_OWNER, ROLE_PRINCIPAL}
-        or RESPONSIBILITY_DIRECTOR_OF_STUDIES in normalize_responsibilities(responsibilities)
-    ):
-        effective.add("subscription.manage")
-
     return effective
 
 
@@ -781,6 +771,11 @@ def has_permission(
     except ValueError:
         # Corrupt or unknown duty data must fail closed, never widen access.
         return False
+
+    if normalized_permission == "subscription.manage":
+        # This office-level authority is derived from the active appointment,
+        # independently of legacy custom permission snapshots.
+        return can_manage_institutional_billing(member)
 
     return normalized_permission in permissions
 
@@ -1536,14 +1531,15 @@ def membership_view(
         member.get("role")
     ).lower()
 
-    permissions = sorted(
-        effective_permissions(
-            role,
-            member.get("permissions"),
-            member.get("responsibilities"),
-            bool(member.get("is_teaching_staff", role == ROLE_TEACHER)),
-        )
+    permissions_set = effective_permissions(
+        role,
+        member.get("permissions"),
+        member.get("responsibilities"),
+        bool(member.get("is_teaching_staff", role == ROLE_TEACHER)),
     )
+    if can_manage_institutional_billing(member):
+        permissions_set.add("subscription.manage")
+    permissions = sorted(permissions_set)
 
     return {
         "active": True,
