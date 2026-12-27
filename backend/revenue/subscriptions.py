@@ -177,6 +177,8 @@ def _record_confirmed_revenue_transaction(event, plan, subscription):
     hub = str(plan.get("hub") or subscription.get("hub") or "").strip().lower()
     document = {
         "user_id": user_id,
+        "owner_type": subscription.get("owner_type") or "user",
+        "owner_id": str(subscription.get("owner_id") or user_id),
         "stream": hub,
         "plan_code": str(event["plan_code"]),
         "amount": str(event["amount"]),
@@ -269,6 +271,8 @@ def _public_subscription(row):
     return {
         "id": str(row.get("_id", "")),
         "user_id": str(row.get("user_id", "")),
+        "owner_type": row.get("owner_type") or "user",
+        "owner_id": str(row.get("owner_id") or row.get("user_id") or ""),
         "hub": row.get("hub"),
         "plan_code": row.get("plan_code"),
         "provider": row.get("provider"),
@@ -288,6 +292,23 @@ def _active_subscription(user_id, hub, now=None):
     now = _as_utc(now or now_utc())
     rows = _subscription_collection().find({
         "user_id": str(user_id),
+        "hub": {"$in": [hub, "all"]},
+        "status": "active",
+    }).sort("ends_at", DESCENDING)
+    for row in rows:
+        starts_at = _as_utc(row.get("starts_at"))
+        ends_at = _as_utc(row.get("ends_at"))
+        if starts_at and ends_at and starts_at <= now < ends_at:
+            return row
+    return None
+
+
+def _active_owned_subscription(owner_type, owner_id, hub, now=None):
+    """Resolve an active subscription owned by a tenant rather than its payer."""
+    now = _as_utc(now or now_utc())
+    rows = _subscription_collection().find({
+        "owner_type": str(owner_type),
+        "owner_id": str(owner_id),
         "hub": {"$in": [hub, "all"]},
         "status": "active",
     }).sort("ends_at", DESCENDING)
@@ -331,6 +352,16 @@ def resolve_entitlement(user_id, hub, feature="essential"):
 
     now = _as_utc(now_utc())
     subscription = _active_subscription(user_id, hub, now)
+    school_id = None
+    if hub == "elimu":
+        try:
+            from backend.jumuiya.elimu.permissions import find_school_for_user
+            school_id = find_school_for_user(user_id)
+            if school_id:
+                subscription = _active_owned_subscription("school", school_id, hub, now) or subscription
+        except Exception:
+            # Membership resolution must fail closed for institutional paid access.
+            school_id = None
     trial = collection(TRIALS_COLLECTION).find_one({"user_id": str(user_id), "hub": hub})
     trial_ends = _as_utc(trial.get("ends_at")) if trial else None
     trial_starts = _as_utc(trial.get("started_at")) if trial else None
@@ -686,7 +717,7 @@ def activate_verified_payment(event, plan_override=None):
     if existing:
         # The provider transaction reference is immutable. Never reinterpret a
         # reused reference as another customer's payment or a different plan.
-        for key in ("user_id", "plan_code", "amount", "currency"):
+        for key in ("user_id", "owner_type", "owner_id", "plan_code", "amount", "currency"):
             if key in existing and str(existing.get(key)) != str(event.get(key)):
                 return _error("The provider transaction reference conflicts with an existing payment event.", 409, "payment_event_conflict")
         canonical_event = dict(existing)
@@ -748,7 +779,7 @@ def activate_verified_payment(event, plan_override=None):
             existing = events.find_one(query)
             if not existing:
                 return _error("The verified payment could not be safely recorded. Retry status refresh; do not pay again.", 503, "payment_event_retry")
-            for key in ("user_id", "plan_code", "amount", "currency"):
+            for key in ("user_id", "owner_type", "owner_id", "plan_code", "amount", "currency"):
                 if key in existing and str(existing.get(key)) != str(event.get(key)):
                     return _error("The provider transaction reference conflicts with an existing payment event.", 409, "payment_event_conflict")
             canonical_event = dict(existing)
@@ -768,9 +799,16 @@ def activate_verified_payment(event, plan_override=None):
                     return _error("Payment was verified but the transaction history needs reconciliation. Retry status refresh; do not pay again.", 503, "revenue_ledger_reconciliation_pending")
                 return jsonify({"success": True, "replayed": True, "subscription": existing.get("subscription") or _public_subscription(applied_subscription)}), 200
 
+    owner_type = str(canonical_event.get("owner_type") or "user")
+    owner_id = str(canonical_event.get("owner_id") or canonical_event["user_id"])
+    owner_query = (
+        {"owner_type": owner_type, "owner_id": owner_id}
+        if owner_type != "user"
+        else {"user_id": str(canonical_event["user_id"])}
+    )
     previous_ends = []
     for row in subs.find({
-        "user_id": str(canonical_event["user_id"]),
+        **owner_query,
         "hub": plan["hub"],
         "status": "active",
     }):
@@ -786,6 +824,9 @@ def activate_verified_payment(event, plan_override=None):
     ends_at = starts_at + timedelta(days=duration_days)
     subscription = {
         "user_id": str(canonical_event["user_id"]),
+        "payer_user_id": str(canonical_event["user_id"]),
+        "owner_type": owner_type,
+        "owner_id": owner_id,
         "hub": plan["hub"],
         "plan_code": plan["code"],
         "provider": str(canonical_event["provider"]).lower(),
