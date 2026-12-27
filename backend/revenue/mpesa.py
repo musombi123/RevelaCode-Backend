@@ -882,7 +882,7 @@ def revenue_start_checkout():
                     "status": "initiating",
                     "message": None,
                     "updated_at": now_utc(),
-                    "active_checkout_slot": f"{beneficiary_type}:{beneficiary_id}:{hub}",
+                    "active_checkout_slot": active_checkout_slot,
                 }},
             )
         except DuplicateKeyError:
