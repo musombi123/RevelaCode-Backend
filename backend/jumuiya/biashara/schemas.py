@@ -380,6 +380,33 @@ def business_payload(data):
         default="advanced",
     )
 
+    registration_status = _text(
+        data,
+        "registration_status",
+        max_len=24,
+    ).lower() or "establishing"
+    if registration_status not in {"registered", "establishing"}:
+        raise ValueError("registration_status must be registered or establishing.")
+
+    registration_document_type = _text(
+        data,
+        "registration_document_type",
+        max_len=48,
+    ).lower()
+    registration_number = _text(
+        data,
+        "registration_number",
+        max_len=120,
+    )
+    if registration_status == "registered":
+        if registration_document_type not in {"brn", "certificate_of_incorporation"}:
+            raise ValueError("Registered businesses must select a BRN or Certificate of Incorporation.")
+        if len(registration_number) < 3:
+            raise ValueError("registration_number is required for registered businesses.")
+    else:
+        registration_document_type = ""
+        registration_number = ""
+
     opening_hours = data.get(
         "opening_hours"
     )
@@ -410,6 +437,12 @@ def business_payload(data):
         ),
 
         "business_type": business_type,
+
+        "registration_status": registration_status,
+
+        "registration_document_type": registration_document_type,
+
+        "registration_number": registration_number,
 
         "phone": _phone(
             data,

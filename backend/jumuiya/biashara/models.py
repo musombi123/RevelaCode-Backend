@@ -84,6 +84,22 @@ def business_document(
             "",
         ),
 
+        # Registration pathway and official reference are retained for review.
+        "registration_status": payload.get(
+            "registration_status",
+            "establishing",
+        ),
+
+        "registration_document_type": payload.get(
+            "registration_document_type",
+            "",
+        ),
+
+        "registration_number": payload.get(
+            "registration_number",
+            "",
+        ),
+
         # Industry and operating mode are configuration,
         # not separate applications or separate databases.
         "industry_template": payload.get(

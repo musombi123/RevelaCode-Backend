@@ -324,6 +324,9 @@ def create_or_update_business(user_id, payload):
         fields = [
             "name",
             "business_type",
+            "registration_status",
+            "registration_document_type",
+            "registration_number",
             "description",
             "phone",
             "email",
@@ -351,6 +354,9 @@ def create_or_update_business(user_id, payload):
         sensitive_fields = (
             "name",
             "business_type",
+            "registration_status",
+            "registration_document_type",
+            "registration_number",
             "phone",
             "email",
             "location",
