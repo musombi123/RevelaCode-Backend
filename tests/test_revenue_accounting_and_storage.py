@@ -105,13 +105,29 @@ def test_subscription_term_duration_is_bounded(days):
         subscriptions.subscription_duration_days({"interval": "term", "duration_days": days})
 
 
-def test_proposed_elimu_catalogue_contains_term_and_annual_options(monkeypatch):
+def test_approved_elimu_catalogue_publishes_new_prices_and_keeps_legacy_drafts(monkeypatch):
     monkeypatch.setattr(plans, "_load_overrides", lambda: {})
-    catalogue = plans.list_plans(hub="elimu")
-    codes = {item["code"] for item in catalogue}
-    assert {"elimu_small_term", "elimu_standard_term", "elimu_advanced_term"} <= codes
-    assert {"elimu_small_annual", "elimu_standard_annual", "elimu_advanced_annual"} <= codes
-    assert all(item["status"] == "proposed" for item in catalogue if item["code"].startswith("elimu_"))
+    catalogue = {item["code"]: item for item in plans.list_plans(hub="elimu")}
+
+    approved_prices = {
+        "elimu_small_monthly": "1500.00",
+        "elimu_standard_monthly": "2500.00",
+        "elimu_advanced_monthly": "4000.00",
+        "elimu_small_term": "4500.00",
+        "elimu_standard_term": "7500.00",
+        "elimu_advanced_term": "12000.00",
+        "elimu_small_annual": "12000.00",
+        "elimu_standard_annual": "20000.00",
+        "elimu_advanced_annual": "32000.00",
+    }
+    for code, amount in approved_prices.items():
+        assert catalogue[code]["status"] == "available"
+        assert catalogue[code]["amount"] == amount
+
+    # Superseded legacy prices must remain unpublished and cannot appear as
+    # competing live checkout options.
+    for code in ("elimu_small", "elimu_standard", "elimu_advanced"):
+        assert catalogue[code]["status"] == "proposed"
 
 
 def test_ai_premium_catalogue_includes_cloud_storage_allowances(monkeypatch):
