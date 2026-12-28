@@ -274,3 +274,43 @@ def test_establishing_business_discards_registration_reference():
     assert payload["registration_status"] == "establishing"
     assert payload["registration_document_type"] == ""
     assert payload["registration_number"] == ""
+
+
+def test_micro_business_can_onboard_without_kra_pin_or_business_permit():
+    payload = schemas.business_payload({
+        "name": "Amina Mama Mboga",
+        "category": "Retail",
+        "business_scale": "micro",
+        "registration_status": "establishing",
+    })
+
+    assert payload["business_scale"] == "micro"
+    assert payload["kra_pin"] == ""
+    assert payload["business_permit_reference"] == ""
+
+
+def test_small_business_can_onboard_without_regulatory_references():
+    payload = schemas.business_payload({
+        "name": "Kisumu Family Shop",
+        "category": "Retail",
+        "business_scale": "small",
+        "registration_status": "establishing",
+    })
+
+    assert payload["business_scale"] == "small"
+    assert payload["kra_pin"] == ""
+    assert payload["business_permit_reference"] == ""
+
+
+def test_optional_compliance_details_are_preserved_when_provided():
+    payload = schemas.business_payload({
+        "name": "Coastal Manufacturing Ltd",
+        "category": "Manufacturing",
+        "business_scale": "enterprise",
+        "registration_status": "establishing",
+        "kra_pin": "a001234567x",
+        "business_permit_reference": "MOMBASA-PERMIT-2026-001",
+    })
+
+    assert payload["kra_pin"] == "A001234567X"
+    assert payload["business_permit_reference"] == "MOMBASA-PERMIT-2026-001"
