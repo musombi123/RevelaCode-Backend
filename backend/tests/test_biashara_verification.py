@@ -237,3 +237,40 @@ def test_business_payload_rejects_unknown_industry_template():
             "industry_template": "unapproved_template",
         })
 
+
+
+
+def test_registered_business_payload_requires_and_preserves_registration_reference():
+    payload = schemas.business_payload({
+        "name": "Coastal Electronics Ltd",
+        "registration_status": "registered",
+        "registration_document_type": "certificate_of_incorporation",
+        "registration_number": "CPR/2026/001234",
+    })
+
+    assert payload["registration_status"] == "registered"
+    assert payload["registration_document_type"] == "certificate_of_incorporation"
+    assert payload["registration_number"] == "CPR/2026/001234"
+
+
+def test_registered_business_payload_requires_valid_document_reference():
+    with pytest.raises(ValueError, match="registration_number is required"):
+        schemas.business_payload({
+            "name": "Coastal Electronics Ltd",
+            "registration_status": "registered",
+            "registration_document_type": "brn",
+            "registration_number": " ",
+        })
+
+
+def test_establishing_business_discards_registration_reference():
+    payload = schemas.business_payload({
+        "name": "Amina Fresh Market",
+        "registration_status": "establishing",
+        "registration_document_type": "brn",
+        "registration_number": "SHOULD-NOT-BE-SAVED",
+    })
+
+    assert payload["registration_status"] == "establishing"
+    assert payload["registration_document_type"] == ""
+    assert payload["registration_number"] == ""
