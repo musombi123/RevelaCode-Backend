@@ -398,6 +398,18 @@ def business_payload(data):
         "registration_number",
         max_len=120,
     )
+    # Compliance details are optional profile data. Applicability depends on
+    # the business's legal structure and sector; never require them universally.
+    kra_pin = _text(
+        data,
+        "kra_pin",
+        max_len=32,
+    ).upper()
+    business_permit_reference = _text(
+        data,
+        "business_permit_reference",
+        max_len=160,
+    )
     if registration_status == "registered":
         if registration_document_type not in {"brn", "certificate_of_incorporation"}:
             raise ValueError("Registered businesses must select a BRN or Certificate of Incorporation.")
@@ -443,6 +455,10 @@ def business_payload(data):
         "registration_document_type": registration_document_type,
 
         "registration_number": registration_number,
+
+        "kra_pin": kra_pin,
+
+        "business_permit_reference": business_permit_reference,
 
         "phone": _phone(
             data,

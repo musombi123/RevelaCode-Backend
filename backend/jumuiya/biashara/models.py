@@ -100,6 +100,17 @@ def business_document(
             "",
         ),
 
+        # Compliance details are optional and are not a universal onboarding gate.
+        "kra_pin": payload.get(
+            "kra_pin",
+            "",
+        ),
+
+        "business_permit_reference": payload.get(
+            "business_permit_reference",
+            "",
+        ),
+
         # Industry and operating mode are configuration,
         # not separate applications or separate databases.
         "industry_template": payload.get(
