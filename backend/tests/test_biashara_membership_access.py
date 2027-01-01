@@ -109,3 +109,26 @@ def test_biashara_service_enforces_member_role(monkeypatch):
     assert exc.value.code == "business_role_forbidden"
     assert services._require_business("sales-user", allowed_roles={"owner", "sales"}) == business
 
+
+
+def test_platform_admin_does_not_auto_select_latest_customer_business(access_db, monkeypatch):
+    monkeypatch.setattr(access, "_is_platform_super_admin", lambda user_id: True)
+    # Platform-wide verification access is not an active business workspace.
+    assert access.resolve_business_access("platform-admin") is None
+
+
+def test_platform_admin_explicit_business_access_is_not_ownership(access_db, monkeypatch):
+    monkeypatch.setattr(access, "_is_platform_super_admin", lambda user_id: True)
+    result = access.resolve_business_access("platform-admin", str(access_db["owned_id"]))
+    assert result["business"]["name"] == "My Shop"
+    assert result["role"] == "super_admin"
+    assert result["is_platform_admin"] is True
+    assert result["is_owner"] is False
+
+
+def test_platform_admin_directory_does_not_mark_customer_businesses_as_owned(access_db, monkeypatch):
+    monkeypatch.setattr(access, "_is_platform_super_admin", lambda user_id: True)
+    result = access.list_business_access("platform-admin")
+    assert {item["name"] for item in result} == {"My Shop", "Shared Store"}
+    assert all(item["is_platform_admin"] is True for item in result)
+    assert all(item["is_owner"] is False for item in result)

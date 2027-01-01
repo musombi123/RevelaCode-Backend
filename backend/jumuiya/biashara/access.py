@@ -68,7 +68,7 @@ def _specific(user_id, business_id):
         return {
             "business": business,
             "role": "super_admin",
-            "is_owner": True,
+            "is_owner": False,
             "is_platform_admin": True,
             "membership": None,
         }
@@ -95,20 +95,6 @@ def resolve_business_access(user_id, business_id=None):
         context = _specific(uid, preferred_id)
         if context:
             return context
-
-    if _is_platform_super_admin(uid):
-        business = collection("jumuiya_businesses").find_one(
-            {},
-            sort=[("updated_at", -1), ("_id", -1)],
-        )
-        if business:
-            return {
-                "business": business,
-                "role": "super_admin",
-                "is_owner": True,
-                "is_platform_admin": True,
-                "membership": None,
-            }
 
     owned = collection("jumuiya_businesses").find_one({"owner_user_id": uid})
     if owned:
@@ -137,7 +123,7 @@ def list_business_access(user_id):
             {
                 **dict(business),
                 "access_role": "super_admin",
-                "is_owner": True,
+                "is_owner": False,
                 "is_platform_admin": True,
                 "is_active": str(business.get("_id") or "") == active_id,
             }
